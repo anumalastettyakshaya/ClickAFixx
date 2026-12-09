@@ -1,8 +1,32 @@
+# ClickAFix
+
+A civic issue reporting and resolution platform. Citizens report public issues with a photo, description, and location. Officials update progress and attach proof of resolution.
+
+**Live demo:** https://click-a-fix-three.vercel.app
+
+## Team
+
+- Harshita: Frontend, hosting, README
+- Akshaya: Database, authentication, API integration
+- Sanjana: Photo upload, GPS, maps
+- Gayathri: AI classification and routing
+
+## Tech Stack
+
+React, Vite, Tailwind CSS (Supabase, Leaflet, and Gemini will be added as the project grows)
+
+## Run Locally
+
+1. Clone the repo
+2. Run `npm install`
+3. Run `npm run dev`
+
 # ClickaFix Landing Page
 
 A responsive landing page prototype for the ClickaFix civic issue reporting platform.
 
 ## Tech stack
+
 - React + Vite
 - Tailwind CSS
 - Lucide React icons
@@ -24,6 +48,7 @@ npm run dev
 5. Open the local URL printed by Vite (usually `http://localhost:5173`).
 
 ## Current functionality
+
 - Responsive landing page with navigation.
 - Sections for issue categories, workflow and department dashboard concept.
 - Photo selection using camera/gallery file input.
@@ -31,7 +56,9 @@ npm run dev
 - Demo map illustration with sample pins.
 
 ## Not connected yet
+
 This is a frontend landing-page prototype, not the complete ClickaFix application.
+
 - Gemini API image classification
 - Supabase database and image storage
 - Real Leaflet/OpenStreetMap issue map
