@@ -1,11 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   ArrowRight, BarChart3, Building2, Check, Clock3, FileText,
   LayoutDashboard, LogOut, MapPin, MessageSquare, ShieldCheck,
   UserRound, Users,
 } from 'lucide-react'
 import IssueReportForm from './IssueReportForm'
-import { readReports, writeReports } from './reportStorage'
+import {
+  listAllComplaints,
+  listDepartmentComplaints,
+  listMyComplaints,
+  updateComplaintStatus,
+} from './services/complaintService'
 
 const citizenTabs = [
   { id: 'home', label: 'Home', icon: LayoutDashboard },
@@ -22,17 +27,6 @@ const officialTabs = [
   { id: 'resolved', label: 'Resolved Complaints', icon: Check },
   { id: 'profile', label: 'Profile', icon: UserRound },
 ]
-
-function getInitialReportState() {
-  try {
-    return { reports: readReports(), error: '' }
-  } catch (error) {
-    return {
-      reports: [],
-      error: error instanceof Error ? `Reports could not be loaded: ${error.message}` : 'Reports could not be loaded.',
-    }
-  }
-}
 
 function reportLocation(report) {
   const manual = report.location?.manualDescription
@@ -80,6 +74,9 @@ function ReportCard({ report, action }) {
             <StatusBadge status={report.status} />
           </div>
           <p className="mt-2 text-sm font-bold text-slate-700">{report.category || 'Uncategorized issue'}</p>
+          {report.department && (
+            <p className="mt-0.5 text-xs font-semibold text-slate-500">{report.department}</p>
+          )}
           <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-slate-600">{report.description || 'No description provided.'}</p>
           <p className="mt-3 flex items-start gap-2 text-xs leading-5 text-slate-500">
             <MapPin size={14} className="mt-0.5 shrink-0 text-brand" /> {reportLocation(report)}
@@ -113,9 +110,8 @@ function StatCard({ label, value, icon: Icon, tint = 'bg-blue-50 text-brand' }) 
   )
 }
 
-function CitizenContent({ tab, user, reports, onOpenTab, onReportSubmitted }) {
-  const ownReports = reports.filter((report) => !report.reportedBy || report.reportedBy === user.email)
-  const recent = [...ownReports].reverse().slice(0, 3)
+function CitizenContent({ tab, user, ownReports, allReports, onOpenTab, onReportSubmitted }) {
+  const recent = ownReports.slice(0, 3)
 
   if (tab === 'submit') {
     return <IssueReportForm user={user} onSubmitted={onReportSubmitted} />
@@ -128,7 +124,7 @@ function CitizenContent({ tab, user, reports, onOpenTab, onReportSubmitted }) {
         <p className="mt-2 text-slate-500">Follow the progress of the issues you have reported.</p>
         <div className="mt-7 space-y-4">
           {ownReports.length
-            ? [...ownReports].reverse().map((report) => <ReportCard key={report.id} report={report} />)
+            ? ownReports.map((report) => <ReportCard key={report.id} report={report} />)
             : <EmptyState title="No reports yet" text="When you report a local issue, it will appear here with its complaint ID and status." action={<button type="button" onClick={() => onOpenTab('submit')} className="mt-5 inline-flex items-center gap-2 rounded-xl bg-brand px-5 py-3 text-sm font-bold text-white">Submit a report <ArrowRight size={16} /></button>} />}
         </div>
       </section>
@@ -139,10 +135,10 @@ function CitizenContent({ tab, user, reports, onOpenTab, onReportSubmitted }) {
     return (
       <section>
         <h1 className="text-2xl font-black sm:text-3xl">Community reports</h1>
-        <p className="mt-2 text-slate-500">Issues shared by ClickaFix citizens on this browser.</p>
+        <p className="mt-2 text-slate-500">Public civic issues reported across ClickaFix.</p>
         <div className="mt-7 space-y-4">
-          {reports.length
-            ? [...reports].reverse().map((report) => <ReportCard key={report.id} report={report} />)
+          {allReports.length
+            ? allReports.map((report) => <ReportCard key={report.id} report={report} />)
             : <EmptyState title="Your community feed is quiet" text="New reports will appear here after they are submitted." />}
         </div>
       </section>
@@ -185,30 +181,50 @@ function CitizenContent({ tab, user, reports, onOpenTab, onReportSubmitted }) {
   )
 }
 
-function OfficialContent({ tab, user, reports, onUpdateReport, onOpenTab }) {
-  const activeReports = reports.filter((report) => report.status !== 'Resolved')
-  const resolvedReports = reports.filter((report) => report.status === 'Resolved')
-  const assignedReports = activeReports.filter((report) => !report.assignedTo || report.assignedTo === user.email)
+function OfficialContent({ tab, user, deptReports, updatingId, onUpdateReport, onOpenTab }) {
+  const activeReports = deptReports.filter((report) => report.status !== 'Resolved')
+  const resolvedReports = deptReports.filter((report) => report.status === 'Resolved')
 
   if (tab === 'assigned') {
     return (
       <section>
         <h1 className="text-2xl font-black sm:text-3xl">Assigned Complaints</h1>
-        <p className="mt-2 text-slate-500">Review open reports, take ownership, and update their status.</p>
+        <p className="mt-2 text-slate-500">Department queue for <strong className="text-ink">{user.department}</strong>.</p>
         <div className="mt-7 space-y-4">
-          {assignedReports.length
-            ? [...assignedReports].reverse().map((report) => (
-              <ReportCard
-                key={report.id}
-                report={report}
-                action={
-                  report.status === 'In Progress'
-                    ? <button type="button" onClick={() => onUpdateReport(report, 'Resolved')} className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700">Mark as resolved</button>
-                    : <button type="button" onClick={() => onUpdateReport(report, 'In Progress')} className="rounded-lg bg-brand px-4 py-2 text-xs font-extrabold text-white hover:bg-blue-700">Take ownership · Start work</button>
-                }
-              />
-            ))
-            : <EmptyState title="No open complaints" text="New citizen reports will appear here when submitted." />}
+          {activeReports.length
+            ? activeReports.map((report) => {
+              const busy = updatingId === report.dbId
+              return (
+                <ReportCard
+                  key={report.id}
+                  report={report}
+                  action={
+                    report.status === 'In Progress'
+                      ? (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => onUpdateReport(report, 'Resolved')}
+                          className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
+                        >
+                          {busy ? 'Updating...' : 'Mark as resolved'}
+                        </button>
+                      )
+                      : (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => onUpdateReport(report, 'In Progress')}
+                          className="rounded-lg bg-brand px-4 py-2 text-xs font-extrabold text-white hover:bg-blue-700 disabled:opacity-50"
+                        >
+                          {busy ? 'Updating...' : 'Take ownership · Start work'}
+                        </button>
+                      )
+                  }
+                />
+              )
+            })
+            : <EmptyState title="No open complaints" text="New citizen reports routed to your department will appear here." />}
         </div>
       </section>
     )
@@ -218,10 +234,10 @@ function OfficialContent({ tab, user, reports, onUpdateReport, onOpenTab }) {
     return (
       <section>
         <h1 className="text-2xl font-black sm:text-3xl">Resolved Complaints</h1>
-        <p className="mt-2 text-slate-500">Completed issue reports from the shared ClickaFix complaint list.</p>
+        <p className="mt-2 text-slate-500">Completed complaints handled by {user.department}.</p>
         <div className="mt-7 space-y-4">
           {resolvedReports.length
-            ? [...resolvedReports].reverse().map((report) => <ReportCard key={report.id} report={report} />)
+            ? resolvedReports.map((report) => <ReportCard key={report.id} report={report} />)
             : <EmptyState title="No resolved complaints yet" text="Complaints marked resolved will be listed here." />}
         </div>
       </section>
@@ -232,10 +248,10 @@ function OfficialContent({ tab, user, reports, onUpdateReport, onOpenTab }) {
     return (
       <section>
         <h1 className="text-2xl font-black sm:text-3xl">Map View</h1>
-        <p className="mt-2 text-slate-500">Browse reported issue locations. GPS points can be opened on OpenStreetMap.</p>
+        <p className="mt-2 text-slate-500">Browse reported issue locations for your department.</p>
         <div className="mt-7 space-y-4">
-          {reports.length
-            ? [...reports].reverse().map((report) => {
+          {deptReports.length
+            ? deptReports.map((report) => {
               const { latitude, longitude } = report.location || {}
               const hasCoordinates = Number.isFinite(latitude) && Number.isFinite(longitude)
               const mapUrl = hasCoordinates
@@ -266,12 +282,12 @@ function OfficialContent({ tab, user, reports, onUpdateReport, onOpenTab }) {
       <div className="rounded-3xl bg-[#12213d] p-6 text-white sm:p-9">
         <p className="text-xs font-extrabold uppercase tracking-[.18em] text-blue-300">Department workspace</p>
         <h1 className="mt-3 text-3xl font-black">Good day, {user.name}</h1>
-        <p className="mt-3 max-w-2xl leading-7 text-slate-300">Review citizen reports, take ownership of open complaints, and record resolutions.</p>
+        <p className="mt-3 max-w-2xl leading-7 text-slate-300">Managing complaints for <strong className="text-white">{user.department}</strong>.</p>
       </div>
       <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard label="All complaints" value={reports.length} icon={FileText} />
-        <StatCard label="Awaiting action" value={reports.filter((report) => report.status === 'Reported').length} icon={Clock3} tint="bg-amber-50 text-amber-700" />
-        <StatCard label="In progress" value={reports.filter((report) => report.status === 'In Progress').length} icon={Building2} />
+        <StatCard label="Department total" value={deptReports.length} icon={FileText} />
+        <StatCard label="Awaiting action" value={deptReports.filter((report) => report.status === 'Reported').length} icon={Clock3} tint="bg-amber-50 text-amber-700" />
+        <StatCard label="In progress" value={deptReports.filter((report) => report.status === 'In Progress').length} icon={Building2} />
         <StatCard label="Resolved" value={resolvedReports.length} icon={Check} tint="bg-emerald-50 text-emerald-700" />
       </div>
       <div className="mt-9">
@@ -280,9 +296,9 @@ function OfficialContent({ tab, user, reports, onUpdateReport, onOpenTab }) {
           <button type="button" onClick={() => onOpenTab('assigned')} className="text-sm font-bold text-brand hover:underline">Review open reports</button>
         </div>
         <div className="mt-4 space-y-4">
-          {reports.length
-            ? [...reports].reverse().slice(0, 3).map((report) => <ReportCard key={report.id} report={report} />)
-            : <EmptyState title="No complaints have been reported" text="Citizen submissions will be shared here automatically." />}
+          {deptReports.length
+            ? deptReports.slice(0, 3).map((report) => <ReportCard key={report.id} report={report} />)
+            : <EmptyState title="No complaints have been reported" text="Citizen submissions routed to your department will appear here automatically." />}
         </div>
       </div>
     </section>
@@ -293,15 +309,17 @@ function ProfilePanel({ user }) {
   return (
     <section className="max-w-2xl">
       <h1 className="text-2xl font-black sm:text-3xl">Profile</h1>
-      <p className="mt-2 text-slate-500">Your current ClickaFix demo profile.</p>
+      <p className="mt-2 text-slate-500">Your authenticated ClickaFix account details.</p>
       <div className="mt-7 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
         <span className="grid h-14 w-14 place-items-center rounded-2xl bg-blue-50 text-brand"><UserRound size={25} /></span>
         <dl className="mt-6 space-y-5">
           <div><dt className="text-xs font-bold uppercase tracking-wider text-slate-400">Name</dt><dd className="mt-1 font-extrabold">{user.name}</dd></div>
           <div><dt className="text-xs font-bold uppercase tracking-wider text-slate-400">Email</dt><dd className="mt-1 font-extrabold">{user.email}</dd></div>
           <div><dt className="text-xs font-bold uppercase tracking-wider text-slate-400">Role</dt><dd className="mt-1 font-extrabold">{user.role === 'official' ? 'Government Department Official' : 'Citizen'}</dd></div>
+          {user.department && (
+            <div><dt className="text-xs font-bold uppercase tracking-wider text-slate-400">Department</dt><dd className="mt-1 font-extrabold">{user.department}</dd></div>
+          )}
         </dl>
-        <p className="mt-7 rounded-xl bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-800">Demo profile only. Account verification and role permissions require backend authentication.</p>
       </div>
     </section>
   )
@@ -311,44 +329,61 @@ function Dashboard({ user, onLogout }) {
   const isCitizen = user.role === 'citizen'
   const tabs = isCitizen ? citizenTabs : officialTabs
   const [activeTab, setActiveTab] = useState(tabs[0].id)
-  const [reportState, setReportState] = useState(getInitialReportState)
-  const { reports, error: reportError } = reportState
+  const [ownReports, setOwnReports] = useState([])
+  const [allReports, setAllReports] = useState([])
+  const [deptReports, setDeptReports] = useState([])
+  const [loadingReports, setLoadingReports] = useState(true)
+  const [reportError, setReportError] = useState('')
   const [actionError, setActionError] = useState('')
+  const [updatingId, setUpdatingId] = useState('')
 
-  const refreshReports = () => {
+  const loadComplaints = useCallback(async () => {
+    setLoadingReports(true)
+    setReportError('')
     try {
-      setReportState({ reports: readReports(), error: '' })
+      if (isCitizen) {
+        const [mine, community] = await Promise.all([
+          listMyComplaints(user.id),
+          listAllComplaints(),
+        ])
+        setOwnReports(mine)
+        setAllReports(community)
+      } else {
+        const assigned = await listDepartmentComplaints(user.department)
+        setDeptReports(assigned)
+      }
     } catch (error) {
-      setReportState((current) => ({
-        ...current,
-        error: error instanceof Error ? `Reports could not be loaded: ${error.message}` : 'Reports could not be loaded.',
-      }))
+      setReportError(error instanceof Error ? `Reports could not be loaded: ${error.message}` : 'Reports could not be loaded.')
+    } finally {
+      setLoadingReports(false)
     }
-  }
+  }, [isCitizen, user.department, user.id])
 
   useEffect(() => {
-    const handleStorage = (event) => {
-      if (event.key === 'clickafix_reports') refreshReports()
-    }
-    window.addEventListener('storage', handleStorage)
-    return () => window.removeEventListener('storage', handleStorage)
-  }, [])
+    loadComplaints()
+  }, [loadComplaints])
 
-  const updateReport = (report, status) => {
-    const updatedReports = reports.map((item) => item.id === report.id
-      ? { ...item, status, assignedTo: user.email }
-      : item)
+  const updateReport = async (report, nextStatus) => {
+    setUpdatingId(report.dbId)
+    setActionError('')
     try {
-      writeReports(updatedReports)
-      setReportState({ reports: updatedReports, error: '' })
-      setActionError('')
+      const updated = await updateComplaintStatus({
+        dbId: report.dbId,
+        officialId: user.id,
+        oldStatus: report.status,
+        newStatus: nextStatus,
+      })
+      setDeptReports((current) => current.map((item) => (item.dbId === updated.dbId ? updated : item)))
     } catch (error) {
       setActionError(error instanceof Error ? `The complaint could not be updated: ${error.message}` : 'The complaint could not be updated.')
+    } finally {
+      setUpdatingId('')
     }
   }
 
-  const onReportSubmitted = (report) => {
-    setReportState((current) => ({ reports: [...current.reports, report], error: '' }))
+  const onReportSubmitted = (savedComplaint) => {
+    setOwnReports((current) => [savedComplaint, ...current])
+    setAllReports((current) => [savedComplaint, ...current])
   }
 
   const activePage = tabs.find((tab) => tab.id === activeTab)
@@ -401,12 +436,32 @@ function Dashboard({ user, onLogout }) {
         <div className="mb-6 flex items-center gap-2 text-xs font-extrabold uppercase tracking-[.16em] text-brand">
           <ActiveIcon size={15} /> {activePage?.label}
         </div>
-        {isCitizen
-          ? <CitizenContent tab={activeTab} user={user} reports={reports} onOpenTab={setActiveTab} onReportSubmitted={onReportSubmitted} />
-          : <OfficialContent tab={activeTab} user={user} reports={reports} onUpdateReport={updateReport} onOpenTab={setActiveTab} />}
+        {loadingReports ? (
+          <div className="rounded-3xl border border-slate-200 bg-white p-10 text-center text-sm font-bold text-slate-500">
+            Loading complaints...
+          </div>
+        ) : isCitizen ? (
+          <CitizenContent
+            tab={activeTab}
+            user={user}
+            ownReports={ownReports}
+            allReports={allReports}
+            onOpenTab={setActiveTab}
+            onReportSubmitted={onReportSubmitted}
+          />
+        ) : (
+          <OfficialContent
+            tab={activeTab}
+            user={user}
+            deptReports={deptReports}
+            updatingId={updatingId}
+            onUpdateReport={updateReport}
+            onOpenTab={setActiveTab}
+          />
+        )}
       </main>
       <footer className="border-t border-slate-200 bg-white py-6 text-center text-xs text-slate-400">
-        ClickaFix prototype · Citizen and department reports share this browser’s local data.
+        ClickaFix · Civic Issue Reporting & Resolution Platform
       </footer>
     </div>
   )
