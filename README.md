@@ -81,3 +81,14 @@ clickafix-landing-page/
     ├── main.jsx
     └── styles.css
 ```
+
+## Demo Flow
+
+1. Open the live site and click **Sign up** as a citizen.
+2. Go to **Home**, upload a photo, add a description, and detect or enter a location.
+3. Choose a category and submit. Note the complaint ID shown on screen.
+4. Open **My Reports** to see your complaint with its status (Reported).
+5. Open **Community** to see the public feed.
+6. Log in as an official to view assigned complaints and update the status.
+
+**Validation:** submitting an empty form shows errors for the photo, location, category, and description.
