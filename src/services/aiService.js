@@ -19,7 +19,7 @@ export async function classifyCivicIssue({
     formData.append("location_text", locationText.trim());
   }
 
-  const response = await fetch(${API_BASE_URL}/api/ai/classify, {
+  const response = await fetch(`${API_BASE_URL}/api/ai/classify`, {
     method: "POST",
     body: formData,
   });
@@ -27,7 +27,7 @@ export async function classifyCivicIssue({
   if (!response.ok) {
     const errorText = await response.text();
     throw new Error(
-      Classification request failed (): 
+      `Classification request failed (${response.status}): ${errorText}`
     );
   }
 
