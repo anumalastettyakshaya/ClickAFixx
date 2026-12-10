@@ -1,32 +1,35 @@
-import { useState } from 'react'
-import AuthFlow, { RoleSelection } from './AuthFlow'
+import { useEffect, useState } from 'react'
+import AuthFlow from './AuthFlow'
 import Dashboard from './Dashboard'
 import LandingPage from './LandingPage'
-
-const SESSION_STORAGE_KEY = 'clickafix_user'
-
-function readSavedSession() {
-  try {
-    const stored = localStorage.getItem(SESSION_STORAGE_KEY)
-    if (!stored) return { user: null, error: '' }
-
-    const user = JSON.parse(stored)
-    if (!user || !user.email || !['citizen', 'official'].includes(user.role)) {
-      return { user: null, error: 'The saved ClickaFix session is invalid. Please log in again.' }
-    }
-    return { user, error: '' }
-  } catch {
-    return { user: null, error: 'The saved ClickaFix session could not be read. Please log in again.' }
-  }
-}
+import { getCurrentUserProfile, signOutUser } from './services/authService'
 
 function App() {
-  const [initialSession] = useState(readSavedSession)
-  const [user, setUser] = useState(initialSession.user)
-  const [screen, setScreen] = useState(initialSession.user ? 'dashboard' : 'landing')
+  const [user, setUser] = useState(null)
+  const [screen, setScreen] = useState('landing')
   const [authMode, setAuthMode] = useState('login')
-  const [profile, setProfile] = useState(null)
-  const [appError, setAppError] = useState(initialSession.error)
+  const [booting, setBooting] = useState(true)
+  const [appError, setAppError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    getCurrentUserProfile()
+      .then((profile) => {
+        if (!active) return
+        if (profile) {
+          setUser(profile)
+          setScreen('dashboard')
+        }
+      })
+      .catch((err) => {
+        if (active) setAppError(err instanceof Error ? err.message : 'Session check failed.')
+      })
+      .finally(() => {
+        if (active) setBooting(false)
+      })
+
+    return () => { active = false }
+  }, [])
 
   const openAuth = (mode) => {
     setAuthMode(mode)
@@ -34,41 +37,34 @@ function App() {
     setScreen('auth')
   }
 
-  const continueToRoles = (details) => {
-    setProfile(details)
-    setAppError('')
-    setScreen('roles')
-  }
-
-  const chooseRole = (role) => {
-    const nextUser = { ...profile, role }
-    try {
-      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(nextUser))
-    } catch {
-      setAppError('Your demo session could not be saved in this browser. Check local storage settings and try again.')
-      return
-    }
-    setUser(nextUser)
+  const handleAuthenticated = (profile) => {
+    setUser(profile)
     setAppError('')
     setScreen('dashboard')
   }
 
-  const logout = () => {
+  const logout = async () => {
     try {
-      localStorage.removeItem(SESSION_STORAGE_KEY)
-    } catch {
-      setAppError('Could not clear the saved demo session. Check local storage settings and try again.')
-      return
+      await signOutUser()
+      setUser(null)
+      setAppError('')
+      setScreen('landing')
+    } catch (err) {
+      setAppError(err instanceof Error ? err.message : 'Could not sign out. Please try again.')
     }
-    setUser(null)
-    setProfile(null)
-    setAppError('')
-    setScreen('landing')
+  }
+
+  if (booting) {
+    return (
+      <div className="grid min-h-screen place-items-center bg-[#f7f9fc] text-sm font-bold text-slate-600">
+        Loading ClickaFix...
+      </div>
+    )
   }
 
   return (
     <>
-      {appError && screen !== 'roles' && (
+      {appError && (
         <p role="alert" className="fixed inset-x-4 top-4 z-50 mx-auto max-w-2xl rounded-xl bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-800 shadow-lg">
           {appError}
         </p>
@@ -79,15 +75,7 @@ function App() {
           mode={authMode}
           onModeChange={setAuthMode}
           onBack={() => setScreen('landing')}
-          onContinue={continueToRoles}
-        />
-      )}
-      {screen === 'roles' && profile && (
-        <RoleSelection
-          profile={profile}
-          onBack={() => setScreen('auth')}
-          onSelect={chooseRole}
-          error={appError}
+          onAuthenticated={handleAuthenticated}
         />
       )}
       {screen === 'dashboard' && user && <Dashboard user={user} onLogout={logout} />}

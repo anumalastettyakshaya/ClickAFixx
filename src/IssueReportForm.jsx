@@ -1,11 +1,24 @@
+
 import { useEffect, useRef, useState } from 'react'
 import {
-  AlertCircle, Building2, Camera, Check, ClipboardList, Clock3,
-  Loader2, LocateFixed, MapPin, ShieldCheck, Sparkles, Trash2, Upload, X,
+  AlertCircle,
+  Building2,
+  Camera,
+  Check,
+  ClipboardList,
+  Clock3,
+  Loader2,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
 } from 'lucide-react'
-import { readReports, writeReports } from './reportStorage'
+
 import LocationPicker from './components/report/LocationPicker'
 import { classifyCivicIssue } from './services/aiService'
+import { uploadIssuePhoto } from './services/storageService'
+import { createComplaint } from './services/complaintService'
 import {
   ALLOWED_CATEGORIES,
   ALLOWED_SEVERITIES,
@@ -14,26 +27,7 @@ import {
 
 const acceptedMimeTypes = ['image/jpeg', 'image/png']
 const acceptedExtensions = /\.(jpe?g|png)$/i
-
-function createComplaintId() {
-  const token = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-    ? crypto.randomUUID()
-    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
-
-  return `CAF-${token.toUpperCase()}`
-}
-
-function readFileAsDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => {
-      if (typeof reader.result === 'string') resolve(reader.result)
-      else reject(new Error('The selected photo could not be read.'))
-    }
-    reader.onerror = () => reject(new Error('The selected photo could not be read.'))
-    reader.readAsDataURL(file)
-  })
-}
+const MAX_FILE_SIZE = 5 * 1024 * 1024
 
 function IssueReportForm({ user, onSubmitted }) {
   const fileInputRef = useRef(null)
@@ -44,8 +38,10 @@ function IssueReportForm({ user, onSubmitted }) {
   const [previewUrl, setPreviewUrl] = useState('')
   const [selectedLocation, setSelectedLocation] = useState(null)
   const [manualLocation, setManualLocation] = useState('')
+
   const [cameraOpen, setCameraOpen] = useState(false)
   const [cameraError, setCameraError] = useState('')
+
   const [imageKey, setImageKey] = useState(0)
   const [locationKey, setLocationKey] = useState(0)
 
@@ -56,18 +52,24 @@ function IssueReportForm({ user, onSubmitted }) {
 
   const [classifying, setClassifying] = useState(false)
   const [aiStatus, setAiStatus] = useState(null)
-  const [aiMeta, setAiMeta] = useState({ confidence: 0, fallbackUsed: false })
+  const [aiMeta, setAiMeta] = useState({
+    confidence: 0,
+    fallbackUsed: false,
+  })
 
   const [errors, setErrors] = useState({})
   const [submissionError, setSubmissionError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [complaintId, setComplaintId] = useState('')
 
+  // Clean up the photo preview URL.
   useEffect(() => {
     if (!previewUrl) return undefined
+
     return () => URL.revokeObjectURL(previewUrl)
   }, [previewUrl])
 
+  // Stop the camera when the component is removed.
   useEffect(() => {
     return () => {
       streamRef.current?.getTracks().forEach(track => track.stop())
@@ -80,11 +82,39 @@ function IssueReportForm({ user, onSubmitted }) {
     setCameraOpen(false)
   }
 
+  // Validate selected image.
+  const validatePhoto = file => {
+    const validFile =
+      acceptedMimeTypes.includes(file.type) ||
+      acceptedExtensions.test(file.name)
+
+    if (!validFile) {
+      setErrors(previous => ({
+        ...previous,
+        photo: 'Choose a JPG, JPEG or PNG image.',
+      }))
+      return false
+    }
+
+    if (file.size > MAX_FILE_SIZE) {
+      setErrors(previous => ({
+        ...previous,
+        photo: 'Image size must be less than 5 MB.',
+      }))
+      return false
+    }
+
+    return true
+  }
+
+  // Open device camera.
   const openCamera = async () => {
     setCameraError('')
 
     if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraError('Camera is not supported. Please choose an image from your device.')
+      setCameraError(
+        'Camera is not supported. Please choose an image from your device.'
+      )
       return
     }
 
@@ -114,17 +144,20 @@ function IssueReportForm({ user, onSubmitted }) {
     }
   }
 
+  // Run Gemini AI classification.
   const runAiClassification = async (
     file,
     currentDescription = description,
-    currentLocation = manualLocation
+    currentLocation =
+      manualLocation || selectedLocation?.address || ''
   ) => {
     if (!file) return
 
     setClassifying(true)
+
     setAiStatus({
       type: 'info',
-      message: 'Analyzing photo with Gemini AI...'
+      message: 'Analyzing photo with Gemini AI...',
     })
 
     try {
@@ -154,9 +187,10 @@ function IssueReportForm({ user, onSubmitted }) {
       }
 
       setAiMeta({
-        confidence: typeof result.confidence === 'number'
-          ? result.confidence
-          : 0,
+        confidence:
+          typeof result.confidence === 'number'
+            ? result.confidence
+            : 0,
         fallbackUsed: Boolean(result.fallback_used),
       })
 
@@ -173,41 +207,37 @@ function IssueReportForm({ user, onSubmitted }) {
         ...(result.short_description ? { description: '' } : {}),
       }))
     } catch (error) {
+      console.error('AI classification failed:', error)
+
       setAiStatus({
         type: 'warning',
-        message: 'AI classification failed. Please select the category manually.',
+        message:
+          'AI classification failed. Please select the category manually.',
       })
-      console.error('AI classification failed:', error)
     } finally {
       setClassifying(false)
     }
   }
 
+  // Select photo from gallery.
   const handleFileChange = async event => {
     const file = event.target.files?.[0]
     event.target.value = ''
+
     if (!file) return
 
-    const validFile =
-      acceptedMimeTypes.includes(file.type) ||
-      acceptedExtensions.test(file.name)
-
-    if (!validFile) {
-      setErrors(previous => ({
-        ...previous,
-        photo: 'Choose a JPG, JPEG or PNG image.',
-      }))
-      return
-    }
+    if (!validatePhoto(file)) return
 
     setSelectedFile(file)
     setPreviewUrl(URL.createObjectURL(file))
+
     setErrors(previous => ({ ...previous, photo: '' }))
     setSubmissionError('')
 
     await runAiClassification(file)
   }
 
+  // Capture photo using camera.
   const capturePhoto = () => {
     const video = videoRef.current
 
@@ -221,6 +251,7 @@ function IssueReportForm({ user, onSubmitted }) {
     canvas.height = video.videoHeight
 
     const context = canvas.getContext('2d')
+
     if (!context) {
       setCameraError('Could not capture photo. Please try again.')
       return
@@ -240,21 +271,30 @@ function IssueReportForm({ user, onSubmitted }) {
         { type: 'image/jpeg' }
       )
 
+      if (!validatePhoto(file)) return
+
       setSelectedFile(file)
       setPreviewUrl(URL.createObjectURL(file))
+
       setErrors(previous => ({ ...previous, photo: '' }))
       setSubmissionError('')
+
       stopCamera()
 
       await runAiClassification(file)
-    }, 'image/jpeg', 0.92)
+    }, 'image/jpeg', 0.85)
   }
 
+  // Remove selected photo.
   const removePhoto = () => {
     setSelectedFile(null)
     setPreviewUrl('')
     setAiStatus(null)
-    setAiMeta({ confidence: 0, fallbackUsed: false })
+
+    setAiMeta({
+      confidence: 0,
+      fallbackUsed: false,
+    })
 
     setErrors(previous => ({
       ...previous,
@@ -262,13 +302,20 @@ function IssueReportForm({ user, onSubmitted }) {
     }))
   }
 
+  // Handle location selected from GPS or map.
   const handleLocationChange = location => {
     setSelectedLocation(location)
-    setErrors(previous => ({ ...previous, location: '' }))
+
+    setErrors(previous => ({
+      ...previous,
+      location: '',
+    }))
   }
 
+  // Submit complaint to Supabase.
   const handleSubmit = async event => {
     event.preventDefault()
+
     setComplaintId('')
     setSubmissionError('')
 
@@ -279,7 +326,8 @@ function IssueReportForm({ user, onSubmitted }) {
     }
 
     if (!selectedLocation && !manualLocation.trim()) {
-      nextErrors.location = 'Select your location or enter a street, landmark or neighborhood.'
+      nextErrors.location =
+        'Select your location or enter a street, landmark or neighborhood.'
     }
 
     if (!category) {
@@ -294,44 +342,59 @@ function IssueReportForm({ user, onSubmitted }) {
 
     if (Object.keys(nextErrors).length > 0) return
 
+    if (!user?.id) {
+      setSubmissionError('Please sign in before submitting a report.')
+      return
+    }
+
     setSubmitting(true)
 
     try {
-      const photoDataUrl = await readFileAsDataUrl(selectedFile)
-      const reports = readReports()
-      const finalDepartment = department || resolveDepartment(category)
-      const id = createComplaintId()
+      // Upload photo to Supabase Storage.
+      const { publicUrl } = await uploadIssuePhoto(
+        selectedFile,
+        user.id,
+        'complaints'
+      )
 
-      const report = {
-        id,
-        status: 'Reported',
-        createdAt: new Date().toISOString(),
+      const finalDepartment =
+        department || resolveDepartment(category)
+
+      // Save complaint details in Supabase Database.
+      const savedComplaint = await createComplaint({
+        citizenId: user.id,
+        imageUrl: publicUrl,
         category,
         severity,
         department: finalDepartment,
+        description: description.trim(),
+
+        latitude: selectedLocation?.latitude ?? null,
+        longitude: selectedLocation?.longitude ?? null,
+
+        location:
+          manualLocation.trim() ||
+          selectedLocation?.address ||
+          '',
+
+        locationSource:
+          selectedLocation?.source?.toLowerCase() || 'manual',
+
         aiConfidence: aiMeta.confidence,
         aiFallbackUsed: aiMeta.fallbackUsed,
-        description: description.trim(),
-        photo: photoDataUrl,
-        reportedBy: user?.email ?? '',
-        reportedByName: user?.name ?? '',
-        location: {
-          latitude: selectedLocation?.latitude ?? null,
-          longitude: selectedLocation?.longitude ?? null,
-          manualDescription:
-            manualLocation.trim() || selectedLocation?.address || '',
-          source: selectedLocation?.source?.toLowerCase() || 'manual',
-        },
-      }
+      })
 
-      writeReports([...reports, report])
-      setComplaintId(id)
-      onSubmitted?.(report)
+      setComplaintId(savedComplaint.id)
 
+      // Notify Dashboard that a complaint was submitted.
+      onSubmitted?.(savedComplaint)
+
+      // Reset form after successful submission.
       setSelectedFile(null)
       setPreviewUrl('')
       setSelectedLocation(null)
       setManualLocation('')
+
       setImageKey(previous => previous + 1)
       setLocationKey(previous => previous + 1)
 
@@ -341,9 +404,16 @@ function IssueReportForm({ user, onSubmitted }) {
       setDescription('')
 
       setAiStatus(null)
-      setAiMeta({ confidence: 0, fallbackUsed: false })
+
+      setAiMeta({
+        confidence: 0,
+        fallbackUsed: false,
+      })
+
       setErrors({})
     } catch (error) {
+      console.error('Complaint submission failed:', error)
+
       setSubmissionError(
         error instanceof Error
           ? `Your report could not be saved: ${error.message}`
@@ -355,9 +425,13 @@ function IssueReportForm({ user, onSubmitted }) {
   }
 
   return (
-    <section id="report" className="bg-[#12213d] py-20 text-white">
+    <section
+      id="report"
+      className="bg-[#12213d] py-20 text-white"
+    >
       <div className="mx-auto grid max-w-7xl gap-12 px-5 lg:grid-cols-[.9fr_1.1fr] lg:items-center lg:px-8">
 
+        {/* Left side information */}
         <div>
           <p className="text-xs font-extrabold uppercase tracking-[.18em] text-blue-300">
             Your city. Your voice.
@@ -386,6 +460,7 @@ function IssueReportForm({ user, onSubmitted }) {
           </div>
         </div>
 
+        {/* Complaint form */}
         <form
           onSubmit={handleSubmit}
           noValidate
@@ -394,6 +469,7 @@ function IssueReportForm({ user, onSubmitted }) {
           <div className="flex items-center justify-between">
             <div>
               <h3 className="text-xl font-black">Start a report</h3>
+
               <p className="mt-1 text-sm text-slate-500">
                 Upload a photo to auto-fill category and department.
               </p>
@@ -404,24 +480,38 @@ function IssueReportForm({ user, onSubmitted }) {
             </span>
           </div>
 
+          {/* Success message */}
           {complaintId && (
-            <div role="status" className="mt-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900">
+            <div
+              role="status"
+              className="mt-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900"
+            >
               <div className="flex items-start gap-3">
-                <Check size={20} className="mt-0.5 shrink-0 text-emerald-700" />
+                <Check
+                  size={20}
+                  className="mt-0.5 shrink-0 text-emerald-700"
+                />
+
                 <div>
-                  <p className="font-extrabold">Report submitted successfully</p>
+                  <p className="font-extrabold">
+                    Report submitted successfully
+                  </p>
+
                   <p className="mt-1 text-sm">
-                    Your complaint ID is <span className="font-black">{complaintId}</span>.
+                    Your complaint ID is{' '}
+                    <span className="font-black">{complaintId}</span>.
                     Status: Reported.
                   </p>
+
                   <p className="mt-1 text-xs text-emerald-800">
-                    Saved in this browser only. Keep the ID to refer to your report.
+                    Saved to the ClickaFix database and routed to your assigned department.
                   </p>
                 </div>
               </div>
             </div>
           )}
 
+          {/* Hidden file input */}
           <input
             key={imageKey}
             ref={fileInputRef}
@@ -433,12 +523,19 @@ function IssueReportForm({ user, onSubmitted }) {
             aria-label="Choose an issue photo"
           />
 
+          {/* Photo upload section */}
           <div className="mt-6">
             <div className="flex items-center justify-between">
-              <label htmlFor="issue-photo-input" className="text-sm font-extrabold">
+              <label
+                htmlFor="issue-photo-input"
+                className="text-sm font-extrabold"
+              >
                 Photo <span className="text-rose-600">*</span>
               </label>
-              <span className="text-xs text-slate-500">JPG or PNG</span>
+
+              <span className="text-xs text-slate-500">
+                JPG or PNG (max 5 MB)
+              </span>
             </div>
 
             <div className="mt-2 overflow-hidden rounded-2xl border-2 border-dashed border-blue-200 bg-blue-50/60 p-4">
@@ -468,7 +565,8 @@ function IssueReportForm({ user, onSubmitted }) {
                       onClick={removePhoto}
                       className="inline-flex items-center gap-1 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white"
                     >
-                      <Trash2 size={13} /> Remove
+                      <Trash2 size={13} />
+                      Remove
                     </button>
                   </div>
                 </div>
@@ -478,7 +576,9 @@ function IssueReportForm({ user, onSubmitted }) {
                     <Camera size={23} />
                   </span>
 
-                  <p className="mt-3 font-extrabold">Add a photo of the issue</p>
+                  <p className="mt-3 font-extrabold">
+                    Add a photo of the issue
+                  </p>
 
                   <div className="mt-4 flex flex-wrap justify-center gap-2">
                     <button
@@ -486,7 +586,8 @@ function IssueReportForm({ user, onSubmitted }) {
                       onClick={openCamera}
                       className="inline-flex items-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-700"
                     >
-                      <Camera size={15} /> Take Photo
+                      <Camera size={15} />
+                      Take Photo
                     </button>
 
                     <button
@@ -494,7 +595,8 @@ function IssueReportForm({ user, onSubmitted }) {
                       onClick={() => fileInputRef.current?.click()}
                       className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
                     >
-                      <Upload size={15} /> Choose from Gallery
+                      <Upload size={15} />
+                      Choose from Gallery
                     </button>
                   </div>
                 </div>
@@ -533,10 +635,12 @@ function IssueReportForm({ user, onSubmitted }) {
             )}
           </div>
 
+          {/* Camera preview */}
           {cameraOpen && (
             <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-950 p-3">
               <div className="mb-2 flex items-center justify-between text-sm font-bold text-white">
                 <span>Camera preview</span>
+
                 <button
                   type="button"
                   onClick={stopCamera}
@@ -564,6 +668,7 @@ function IssueReportForm({ user, onSubmitted }) {
             </div>
           )}
 
+          {/* AI classification status */}
           {aiStatus && (
             <div
               role="status"
@@ -576,14 +681,22 @@ function IssueReportForm({ user, onSubmitted }) {
               }`}
             >
               {classifying ? (
-                <Loader2 size={15} className="mr-2 inline animate-spin text-brand" />
+                <Loader2
+                  size={15}
+                  className="mr-2 inline animate-spin text-brand"
+                />
               ) : (
-                <Sparkles size={15} className="mr-2 inline text-brand" />
+                <Sparkles
+                  size={15}
+                  className="mr-2 inline text-brand"
+                />
               )}
+
               {aiStatus.message}
             </div>
           )}
 
+          {/* Location section */}
           <div className="mt-5">
             <LocationPicker
               key={locationKey}
@@ -596,7 +709,10 @@ function IssueReportForm({ user, onSubmitted }) {
               </p>
             )}
 
-            <label htmlFor="manual-location" className="mt-4 block text-sm font-extrabold">
+            <label
+              htmlFor="manual-location"
+              className="mt-4 block text-sm font-extrabold"
+            >
               Or enter a street address / landmark
             </label>
 
@@ -606,26 +722,39 @@ function IssueReportForm({ user, onSubmitted }) {
               value={manualLocation}
               onChange={event => {
                 setManualLocation(event.target.value)
+
                 if (event.target.value.trim() || selectedLocation) {
-                  setErrors(previous => ({ ...previous, location: '' }))
+                  setErrors(previous => ({
+                    ...previous,
+                    location: '',
+                  }))
                 }
               }}
               placeholder="Street address, landmark or neighborhood"
               className="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm text-ink outline-none transition placeholder:text-slate-400 focus:border-brand focus:ring-4 focus:ring-blue-100"
               aria-invalid={Boolean(errors.location)}
-              aria-describedby={errors.location ? 'location-error' : undefined}
+              aria-describedby={
+                errors.location ? 'location-error' : undefined
+              }
             />
 
             {errors.location && (
-              <p id="location-error" className="mt-2 text-xs font-semibold text-rose-700">
+              <p
+                id="location-error"
+                className="mt-2 text-xs font-semibold text-rose-700"
+              >
                 {errors.location}
               </p>
             )}
           </div>
 
+          {/* Category and severity */}
           <div className="mt-5 grid gap-4 sm:grid-cols-[1.4fr_.6fr]">
             <div>
-              <label htmlFor="issue-category" className="text-sm font-extrabold">
+              <label
+                htmlFor="issue-category"
+                className="text-sm font-extrabold"
+              >
                 Issue category <span className="text-rose-600">*</span>
               </label>
 
@@ -634,17 +763,28 @@ function IssueReportForm({ user, onSubmitted }) {
                 value={category}
                 onChange={event => {
                   const nextCategory = event.target.value
+
                   setCategory(nextCategory)
-                  setDepartment(nextCategory ? resolveDepartment(nextCategory) : '')
+
+                  setDepartment(
+                    nextCategory ? resolveDepartment(nextCategory) : ''
+                  )
+
                   if (nextCategory) {
-                    setErrors(previous => ({ ...previous, category: '' }))
+                    setErrors(previous => ({
+                      ...previous,
+                      category: '',
+                    }))
                   }
                 }}
                 className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-ink outline-none transition focus:border-brand focus:ring-4 focus:ring-blue-100"
               >
                 <option value="">Select a category</option>
+
                 {ALLOWED_CATEGORIES.map(option => (
-                  <option key={option} value={option}>{option}</option>
+                  <option key={option} value={option}>
+                    {option}
+                  </option>
                 ))}
               </select>
 
@@ -656,7 +796,10 @@ function IssueReportForm({ user, onSubmitted }) {
             </div>
 
             <div>
-              <label htmlFor="issue-severity" className="text-sm font-extrabold">
+              <label
+                htmlFor="issue-severity"
+                className="text-sm font-extrabold"
+              >
                 Severity
               </label>
 
@@ -667,23 +810,34 @@ function IssueReportForm({ user, onSubmitted }) {
                 className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm capitalize text-ink outline-none transition focus:border-brand focus:ring-4 focus:ring-blue-100"
               >
                 {ALLOWED_SEVERITIES.map(level => (
-                  <option key={level} value={level}>{level}</option>
+                  <option key={level} value={level}>
+                    {level}
+                  </option>
                 ))}
               </select>
             </div>
           </div>
 
+          {/* Department */}
           {department && (
             <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
               <Building2 size={15} className="shrink-0 text-brand" />
+
               <span>
-                Assigned Department: <strong className="font-extrabold text-ink">{department}</strong>
+                Assigned Department:{' '}
+                <strong className="font-extrabold text-ink">
+                  {department}
+                </strong>
               </span>
             </div>
           )}
 
+          {/* Description */}
           <div className="mt-5">
-            <label htmlFor="issue-description" className="text-sm font-extrabold">
+            <label
+              htmlFor="issue-description"
+              className="text-sm font-extrabold"
+            >
               Description <span className="text-rose-600">*</span>
             </label>
 
@@ -692,8 +846,12 @@ function IssueReportForm({ user, onSubmitted }) {
               value={description}
               onChange={event => {
                 setDescription(event.target.value)
+
                 if (event.target.value.trim()) {
-                  setErrors(previous => ({ ...previous, description: '' }))
+                  setErrors(previous => ({
+                    ...previous,
+                    description: '',
+                  }))
                 }
               }}
               rows={4}
@@ -708,25 +866,29 @@ function IssueReportForm({ user, onSubmitted }) {
             )}
           </div>
 
+          {/* Submission error */}
           {submissionError && (
-            <p role="alert" className="mt-5 flex items-start gap-2 rounded-xl bg-rose-50 px-4 py-3 text-sm leading-5 text-rose-800">
+            <p
+              role="alert"
+              className="mt-5 flex items-start gap-2 rounded-xl bg-rose-50 px-4 py-3 text-sm leading-5 text-rose-800"
+            >
               <AlertCircle size={17} className="mt-0.5 shrink-0" />
               {submissionError}
             </p>
           )}
 
+          {/* Submit button */}
           <button
             type="submit"
             disabled={submitting || classifying}
             className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-5 py-3.5 text-sm font-extrabold text-white shadow-lg shadow-blue-200 transition hover:bg-blue-700 disabled:cursor-wait disabled:opacity-60"
           >
             <ClipboardList size={17} />
-            {submitting ? 'Saving report...' : 'Submit Report'}
-          </button>
 
-          <p className="mt-3 text-center text-xs leading-5 text-slate-500">
-            Reports are stored locally in this browser for this prototype.
-          </p>
+            {submitting
+              ? 'Uploading & saving report...'
+              : 'Submit Report'}
+          </button>
         </form>
       </div>
     </section>
