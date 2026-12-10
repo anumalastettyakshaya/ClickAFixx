@@ -1,17 +1,38 @@
 import { useState } from 'react'
-import { ArrowLeft, ArrowRight, Building2, ShieldCheck, UserRound } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ShieldCheck } from 'lucide-react'
+import { signInUser, signUpCitizen } from './services/authService'
 
-function AuthFlow({ mode, onModeChange, onBack, onContinue }) {
+function AuthFlow({ mode, onModeChange, onBack, onAuthenticated }) {
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [info, setInfo] = useState('')
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault()
-    const normalizedEmail = email.trim().toLowerCase()
-    onContinue({
-      name: name.trim() || normalizedEmail.split('@')[0],
-      email: normalizedEmail,
-    })
+    setError('')
+    setInfo('')
+    setLoading(true)
+
+    try {
+      if (mode === 'signup') {
+        const result = await signUpCitizen({ name, email, password })
+        if (result.needsEmailConfirmation) {
+          setInfo('Account created! Please check your email to confirm, then log in.')
+        } else if (result.user) {
+          onAuthenticated(result.user)
+        }
+      } else {
+        const profile = await signInUser({ email, password })
+        onAuthenticated(profile)
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Authentication failed. Please try again.')
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
@@ -26,33 +47,44 @@ function AuthFlow({ mode, onModeChange, onBack, onContinue }) {
             <div className="my-12">
               <span className="grid h-12 w-12 place-items-center rounded-2xl bg-white/10 text-blue-200"><ShieldCheck size={24} /></span>
               <h1 className="mt-6 text-3xl font-black leading-tight">A better city starts with your voice.</h1>
-              <p className="mt-4 leading-7 text-slate-300">Continue to choose your role and access the right ClickaFix experience.</p>
+              <p className="mt-4 leading-7 text-slate-300">Sign in to report civic issues, track resolution updates, or manage assigned department complaints.</p>
             </div>
-            <p className="text-xs leading-5 text-slate-400">Prototype access only. Authentication is not connected to a backend.</p>
+            <p className="text-xs leading-5 text-slate-400">Public signups create citizen accounts. Department official accounts are provisioned by administrators.</p>
           </div>
 
           <div className="p-6 sm:p-10">
             <div className="flex gap-2 rounded-xl bg-slate-100 p-1">
               <button
                 type="button"
-                onClick={() => onModeChange('login')}
+                onClick={() => { onModeChange('login'); setError(''); setInfo('') }}
                 className={`flex-1 rounded-lg px-4 py-2.5 text-sm font-bold transition ${mode === 'login' ? 'bg-white text-brand shadow-sm' : 'text-slate-500 hover:text-ink'}`}
               >
                 Log in
               </button>
               <button
                 type="button"
-                onClick={() => onModeChange('signup')}
+                onClick={() => { onModeChange('signup'); setError(''); setInfo('') }}
                 className={`flex-1 rounded-lg px-4 py-2.5 text-sm font-bold transition ${mode === 'signup' ? 'bg-white text-brand shadow-sm' : 'text-slate-500 hover:text-ink'}`}
               >
                 Sign up
               </button>
             </div>
 
-            <h2 className="mt-8 text-2xl font-black">{mode === 'signup' ? 'Create your account' : 'Welcome back'}</h2>
+            <h2 className="mt-8 text-2xl font-black">{mode === 'signup' ? 'Create your citizen account' : 'Welcome back'}</h2>
             <p className="mt-2 text-sm leading-6 text-slate-500">
-              {mode === 'signup' ? 'Enter your details to get started.' : 'Enter your details to continue to ClickaFix.'}
+              {mode === 'signup' ? 'Enter your details to register as a citizen.' : 'Sign in with your citizen or official credentials.'}
             </p>
+
+            {error && (
+              <p role="alert" className="mt-5 rounded-xl bg-rose-50 px-4 py-3 text-xs font-semibold leading-5 text-rose-800">
+                {error}
+              </p>
+            )}
+            {info && (
+              <p role="status" className="mt-5 rounded-xl bg-emerald-50 px-4 py-3 text-xs font-semibold leading-5 text-emerald-800">
+                {info}
+              </p>
+            )}
 
             <form onSubmit={handleSubmit} className="mt-7 space-y-5">
               {mode === 'signup' && (
@@ -89,68 +121,23 @@ function AuthFlow({ mode, onModeChange, onBack, onContinue }) {
                   type="password"
                   autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
                   required
+                  minLength={6}
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
                   className="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition focus:border-brand focus:ring-4 focus:ring-blue-100"
-                  placeholder="Enter your password"
+                  placeholder="Minimum 6 characters"
                 />
               </div>
-              <p className="rounded-xl bg-blue-50 px-4 py-3 text-xs leading-5 text-blue-800">
-                Demo flow: your password is not saved or verified. Use any password to continue.
-              </p>
-              <button type="submit" className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-5 py-3.5 text-sm font-extrabold text-white shadow-lg shadow-blue-200 transition hover:bg-blue-700">
-                Continue <ArrowRight size={17} />
+              <button
+                type="submit"
+                disabled={loading}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-5 py-3.5 text-sm font-extrabold text-white shadow-lg shadow-blue-200 transition hover:bg-blue-700 disabled:cursor-wait disabled:opacity-60"
+              >
+                {loading ? 'Please wait...' : mode === 'signup' ? 'Create Account' : 'Log In'} <ArrowRight size={17} />
               </button>
             </form>
           </div>
         </div>
-      </div>
-    </main>
-  )
-}
-
-export function RoleSelection({ profile, onBack, onSelect, error }) {
-  const roles = [
-    {
-      id: 'citizen',
-      title: 'Citizen',
-      description: 'Report local issues and follow their progress in your community.',
-      icon: UserRound,
-    },
-    {
-      id: 'official',
-      title: 'Government Department Official',
-      description: 'Review incoming complaints and update their resolution status.',
-      icon: Building2,
-    },
-  ]
-
-  return (
-    <main className="min-h-screen bg-[#f7f9fc] px-5 py-10 text-ink sm:py-16">
-      <div className="mx-auto max-w-4xl">
-        <button type="button" onClick={onBack} className="inline-flex items-center gap-2 text-sm font-bold text-slate-600 transition hover:text-brand">
-          <ArrowLeft size={17} /> Back
-        </button>
-        <div className="mt-10 text-center">
-          <p className="text-xs font-extrabold uppercase tracking-[.18em] text-brand">Welcome, {profile.name}</p>
-          <h1 className="mt-3 text-3xl font-black tracking-tight sm:text-4xl">How will you use ClickaFix?</h1>
-          <p className="mx-auto mt-3 max-w-xl leading-7 text-slate-500">Choose your role to open the right workspace. This demo choice can be changed by logging out.</p>
-        </div>
-        {error && <p role="alert" className="mx-auto mt-6 max-w-2xl rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
-        <div className="mt-9 grid gap-4 md:grid-cols-2">
-          {roles.map(({ id, title, description, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => onSelect(id)}
-              className="group rounded-3xl border border-slate-200 bg-white p-7 text-left shadow-sm transition hover:-translate-y-1 hover:border-blue-200 hover:shadow-soft sm:p-9"
-            >
-              <span className="grid h-14 w-14 place-items-center rounded-2xl bg-blue-50 text-brand transition group-hover:bg-brand group-hover:text-white"><Icon size={25} /></span>
-              <h2 className="mt-6 text-xl font-black">{title}</h2>
-              <p className="mt-3 leading-7 text-slate-500">{description}</p>
-              <span className="mt-6 inline-flex items-center gap-2 text-sm font-extrabold text-brand">Continue as {id === 'official' ? 'an official' : 'a citizen'} <ArrowRight size={16} /></span>
-            </button>
-          ))}
-        </div>
-        <p className="mt-8 text-center text-xs text-slate-400">Signed in as {profile.email}</p>
       </div>
     </main>
   )

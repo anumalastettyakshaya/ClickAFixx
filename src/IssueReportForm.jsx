@@ -3,8 +3,9 @@ import {
   AlertCircle, Building2, Camera, Check, ClipboardList, Clock3,
   Loader2, LocateFixed, MapPin, ShieldCheck, Sparkles, Trash2,
 } from 'lucide-react'
-import { readReports, writeReports } from './reportStorage'
 import { classifyCivicIssue } from './services/aiService'
+import { uploadIssuePhoto } from './services/storageService'
+import { createComplaint } from './services/complaintService'
 import {
   ALLOWED_CATEGORIES,
   ALLOWED_SEVERITIES,
@@ -13,29 +14,6 @@ import {
 
 const acceptedMimeTypes = ['image/jpeg', 'image/png']
 const acceptedExtensions = /\.(jpe?g|png)$/i
-
-function createComplaintId() {
-  const token = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-    ? crypto.randomUUID()
-    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
-
-  return `CAF-${token.toUpperCase()}`
-}
-
-function readFileAsDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result)
-      } else {
-        reject(new Error('The selected photo could not be read. Please choose another image.'))
-      }
-    }
-    reader.onerror = () => reject(new Error('The selected photo could not be read. Please choose another image.'))
-    reader.readAsDataURL(file)
-  })
-}
 
 function getLocationErrorMessage(error) {
   if (error.code === error.PERMISSION_DENIED) {
@@ -210,35 +188,26 @@ function IssueReportForm({ user, onSubmitted }) {
 
     setSubmitting(true)
     try {
-      const photoDataUrl = await readFileAsDataUrl(selectedFile)
-      const reports = readReports()
+      const { publicUrl } = await uploadIssuePhoto(selectedFile, user.id, 'complaints')
       const finalDepartment = department || resolveDepartment(category)
 
-      const id = createComplaintId()
-      const report = {
-        id,
-        status: 'Reported',
-        createdAt: new Date().toISOString(),
+      const savedComplaint = await createComplaint({
+        citizenId: user.id,
+        imageUrl: publicUrl,
         category,
         severity,
         department: finalDepartment,
+        description: description.trim(),
+        latitude: coordinates?.latitude ?? null,
+        longitude: coordinates?.longitude ?? null,
+        location: manualLocation.trim(),
+        locationSource: coordinates ? 'gps' : 'manual',
         aiConfidence: aiMeta.confidence,
         aiFallbackUsed: aiMeta.fallbackUsed,
-        description: description.trim(),
-        photo: photoDataUrl,
-        reportedBy: user?.email ?? '',
-        reportedByName: user?.name ?? '',
-        location: {
-          latitude: coordinates?.latitude ?? null,
-          longitude: coordinates?.longitude ?? null,
-          manualDescription: manualLocation.trim(),
-          source: coordinates ? 'gps' : 'manual',
-        },
-      }
+      })
 
-      writeReports([...reports, report])
-      setComplaintId(id)
-      onSubmitted?.(report)
+      setComplaintId(savedComplaint.id)
+      onSubmitted?.(savedComplaint)
       setSelectedFile(null)
       setPreviewUrl('')
       setCoordinates(null)
@@ -289,7 +258,7 @@ function IssueReportForm({ user, onSubmitted }) {
                 <div>
                   <p className="font-extrabold">Report submitted successfully</p>
                   <p className="mt-1 text-sm">Your complaint ID is <span className="font-black">{complaintId}</span>. Status: Reported.</p>
-                  <p className="mt-1 text-xs text-emerald-800">Saved in this browser only. Keep the ID to refer to your report.</p>
+                  <p className="mt-1 text-xs text-emerald-800">Saved to the ClickaFix database and routed to your assigned department.</p>
                 </div>
               </div>
             </div>
@@ -307,7 +276,7 @@ function IssueReportForm({ user, onSubmitted }) {
           <div className="mt-6">
             <div className="flex items-center justify-between">
               <label className="text-sm font-extrabold" htmlFor="issue-photo-input">Photo <span className="text-rose-600">*</span></label>
-              <span className="text-xs text-slate-500">JPG or PNG</span>
+              <span className="text-xs text-slate-500">JPG or PNG (max 5 MB)</span>
             </div>
             <div className="mt-2 overflow-hidden rounded-2xl border-2 border-dashed border-blue-200 bg-blue-50/60">
               {previewUrl ? (
@@ -486,9 +455,8 @@ function IssueReportForm({ user, onSubmitted }) {
             disabled={submitting || classifying}
             className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-5 py-3.5 text-sm font-extrabold text-white shadow-lg shadow-blue-200 transition hover:bg-blue-700 disabled:cursor-wait disabled:opacity-60"
           >
-            <ClipboardList size={17} /> {submitting ? 'Saving report...' : 'Submit Report'}
+            <ClipboardList size={17} /> {submitting ? 'Uploading & saving report...' : 'Submit Report'}
           </button>
-          <p className="mt-3 text-center text-xs leading-5 text-slate-500">Reports are stored locally in this browser for this prototype.</p>
         </form>
       </div>
     </section>
