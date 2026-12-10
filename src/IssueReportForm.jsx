@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  AlertCircle, Camera, Check, ClipboardList, Clock3, LocateFixed,
-  MapPin, ShieldCheck, Trash2,
+  AlertCircle, Camera, Check, ClipboardList, Clock3, ShieldCheck,
+  Trash2, Upload, X,
 } from 'lucide-react'
 import { readReports, writeReports } from './reportStorage'
+import LocationPicker from './components/report/LocationPicker'
 
 const categories = [
   'Garbage & Waste Management',
@@ -14,7 +15,6 @@ const categories = [
 ]
 
 const acceptedMimeTypes = ['image/jpeg', 'image/png']
-const acceptedExtensions = /\.(jpe?g|png)$/i
 
 function createComplaintId() {
   const token = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -28,38 +28,28 @@ function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result)
-      } else {
-        reject(new Error('The selected photo could not be read. Please choose another image.'))
-      }
+      if (typeof reader.result === 'string') resolve(reader.result)
+      else reject(new Error('The selected photo could not be read. Please choose another image.'))
     }
     reader.onerror = () => reject(new Error('The selected photo could not be read. Please choose another image.'))
     reader.readAsDataURL(file)
   })
 }
 
-function getLocationErrorMessage(error) {
-  if (error.code === error.PERMISSION_DENIED) {
-    return 'Location permission was denied. Allow location access in your browser, or enter the location manually.'
-  }
-  if (error.code === error.POSITION_UNAVAILABLE) {
-    return 'Your location is unavailable right now. Please enter the location manually.'
-  }
-  if (error.code === error.TIMEOUT) {
-    return 'Detecting your location timed out. Please try again or enter the location manually.'
-  }
-  return 'We could not detect your location. Please enter it manually.'
-}
-
 function IssueReportForm({ user, onSubmitted }) {
   const fileInputRef = useRef(null)
+  const videoRef = useRef(null)
+  const streamRef = useRef(null)
+
   const [selectedFile, setSelectedFile] = useState(null)
   const [previewUrl, setPreviewUrl] = useState('')
-  const [coordinates, setCoordinates] = useState(null)
+  const [selectedLocation, setSelectedLocation] = useState(null)
   const [manualLocation, setManualLocation] = useState('')
-  const [locationFeedback, setLocationFeedback] = useState(null)
-  const [locating, setLocating] = useState(false)
+  const [cameraOpen, setCameraOpen] = useState(false)
+  const [cameraError, setCameraError] = useState('')
+  const [imageKey, setImageKey] = useState(0)
+  const [locationKey, setLocationKey] = useState(0)
+
   const [category, setCategory] = useState('')
   const [description, setDescription] = useState('')
   const [errors, setErrors] = useState({})
@@ -72,19 +62,57 @@ function IssueReportForm({ user, onSubmitted }) {
     return () => URL.revokeObjectURL(previewUrl)
   }, [previewUrl])
 
-  const openFilePicker = () => fileInputRef.current?.click()
+  useEffect(() => {
+    return () => {
+      streamRef.current?.getTracks().forEach((track) => track.stop())
+    }
+  }, [])
+
+  const stopCamera = () => {
+    streamRef.current?.getTracks().forEach((track) => track.stop())
+    streamRef.current = null
+    setCameraOpen(false)
+  }
+
+  const openCamera = async () => {
+    setCameraError('')
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError('Camera access is not supported by this browser. Use Choose from Gallery instead.')
+      return
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user' },
+        audio: false,
+      })
+      streamRef.current = stream
+      setCameraOpen(true)
+      // The video element is rendered after cameraOpen becomes true.
+      requestAnimationFrame(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream
+          videoRef.current.play().catch(() => {
+            setCameraError('Could not start the camera preview. Please check browser permissions.')
+          })
+        }
+      })
+    } catch (error) {
+      setCameraError(
+        error?.name === 'NotAllowedError'
+          ? 'Camera permission was denied. Allow camera access in your browser settings.'
+          : 'Unable to open your camera. Check that it is connected and not being used by another app.',
+      )
+    }
+  }
 
   const handleFileChange = (event) => {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
 
-    const hasAcceptedType = acceptedMimeTypes.includes(file.type) || acceptedExtensions.test(file.name)
-    if (!hasAcceptedType) {
-      setErrors((previous) => ({
-        ...previous,
-        photo: 'Choose a JPG, JPEG or PNG image.',
-      }))
+    if (!acceptedMimeTypes.includes(file.type)) {
+      setErrors((previous) => ({ ...previous, photo: 'Choose a JPG, JPEG or PNG image.' }))
       return
     }
 
@@ -94,42 +122,43 @@ function IssueReportForm({ user, onSubmitted }) {
     setSubmissionError('')
   }
 
-  const removePhoto = () => {
-    setSelectedFile(null)
-    setPreviewUrl('')
-    setErrors((previous) => ({
-      ...previous,
-      photo: 'Please upload a photo of the issue.',
-    }))
-  }
-
-  const detectLocation = () => {
-    if (!navigator.geolocation) {
-      setLocationFeedback({
-        type: 'error',
-        message: 'Geolocation is not supported by this browser. Please enter the location manually.',
-      })
+  const capturePhoto = () => {
+    const video = videoRef.current
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      setCameraError('Camera is not ready yet. Please try again.')
       return
     }
 
-    setLocating(true)
-    setLocationFeedback({ type: 'info', message: 'Checking your location…' })
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => {
-        setCoordinates({
-          latitude: coords.latitude,
-          longitude: coords.longitude,
-        })
-        setLocationFeedback({ type: 'success', message: 'Location detected successfully.' })
-        setErrors((previous) => ({ ...previous, location: '' }))
-        setLocating(false)
-      },
-      (error) => {
-        setLocationFeedback({ type: 'error', message: getLocationErrorMessage(error) })
-        setLocating(false)
-      },
-      { enableHighAccuracy: true, timeout: 10000 },
-    )
+    const canvas = document.createElement('canvas')
+    canvas.width = video.videoWidth
+    canvas.height = video.videoHeight
+    const context = canvas.getContext('2d')
+    context.drawImage(video, 0, 0, canvas.width, canvas.height)
+
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        setCameraError('Could not capture the photo. Please try again.')
+        return
+      }
+
+      const file = new File([blob], `clickafix-${Date.now()}.jpg`, { type: 'image/jpeg' })
+      setSelectedFile(file)
+      setPreviewUrl(URL.createObjectURL(file))
+      setErrors((previous) => ({ ...previous, photo: '' }))
+      setSubmissionError('')
+      stopCamera()
+    }, 'image/jpeg', 0.92)
+  }
+
+  const removePhoto = () => {
+    setSelectedFile(null)
+    setPreviewUrl('')
+    setErrors((previous) => ({ ...previous, photo: 'Please upload a photo of the issue.' }))
+  }
+
+  const handleLocationChange = (location) => {
+    setSelectedLocation(location)
+    setErrors((previous) => ({ ...previous, location: '' }))
   }
 
   const handleSubmit = async (event) => {
@@ -139,8 +168,8 @@ function IssueReportForm({ user, onSubmitted }) {
 
     const nextErrors = {}
     if (!selectedFile) nextErrors.photo = 'Please upload a photo of the issue.'
-    if (!coordinates && !manualLocation.trim()) {
-      nextErrors.location = 'Detect your location or enter a street, landmark or neighborhood.'
+    if (!selectedLocation && !manualLocation.trim()) {
+      nextErrors.location = 'Detect your location, select coordinates or enter a street, landmark or neighborhood.'
     }
     if (!category) nextErrors.category = 'Please select an issue category.'
     if (!description.trim()) nextErrors.description = 'Please describe the issue.'
@@ -152,8 +181,8 @@ function IssueReportForm({ user, onSubmitted }) {
     try {
       const photoDataUrl = await readFileAsDataUrl(selectedFile)
       const reports = readReports()
-
       const id = createComplaintId()
+
       const report = {
         id,
         status: 'Reported',
@@ -164,28 +193,32 @@ function IssueReportForm({ user, onSubmitted }) {
         reportedBy: user?.email ?? '',
         reportedByName: user?.name ?? '',
         location: {
-          latitude: coordinates?.latitude ?? null,
-          longitude: coordinates?.longitude ?? null,
-          manualDescription: manualLocation.trim(),
-          source: coordinates ? 'gps' : 'manual',
+          latitude: selectedLocation?.latitude ?? null,
+          longitude: selectedLocation?.longitude ?? null,
+          manualDescription: manualLocation.trim() || selectedLocation?.address || '',
+          source: selectedLocation?.source?.toLowerCase() || 'manual',
         },
       }
 
       writeReports([...reports, report])
       setComplaintId(id)
       onSubmitted?.(report)
+
       setSelectedFile(null)
       setPreviewUrl('')
-      setCoordinates(null)
+      setSelectedLocation(null)
       setManualLocation('')
-      setLocationFeedback(null)
+      setImageKey((previous) => previous + 1)
+      setLocationKey((previous) => previous + 1)
       setCategory('')
       setDescription('')
       setErrors({})
     } catch (error) {
-      setSubmissionError(error instanceof Error
-        ? `Your report could not be saved: ${error.message}`
-        : 'Your report could not be saved. Please try again.')
+      setSubmissionError(
+        error instanceof Error
+          ? `Your report could not be saved: ${error.message}`
+          : 'Your report could not be saved. Please try again.',
+      )
     } finally {
       setSubmitting(false)
     }
@@ -227,73 +260,69 @@ function IssueReportForm({ user, onSubmitted }) {
           )}
 
           <input
+            key={imageKey}
             ref={fileInputRef}
-            id="issue-photo-input"
             type="file"
             accept=".jpg,.jpeg,.png,image/jpeg,image/png"
             className="sr-only"
             onChange={handleFileChange}
             aria-label="Choose an issue photo"
           />
+
           <div className="mt-6">
             <div className="flex items-center justify-between">
-              <label className="text-sm font-extrabold" htmlFor="issue-photo-input">Photo <span className="text-rose-600">*</span></label>
+              <label className="text-sm font-extrabold">Photo <span className="text-rose-600">*</span></label>
               <span className="text-xs text-slate-500">JPG or PNG</span>
             </div>
-            <div className="mt-2 overflow-hidden rounded-2xl border-2 border-dashed border-blue-200 bg-blue-50/60">
+
+            <div className="mt-2 overflow-hidden rounded-2xl border-2 border-dashed border-blue-200 bg-blue-50/60 p-4">
               {previewUrl ? (
-                <img src={previewUrl} alt="Preview of the selected civic issue" className="max-h-60 w-full object-contain" />
+                <div className="text-center">
+                  <img src={previewUrl} alt="Preview of selected civic issue" className="mx-auto max-h-60 w-full rounded-xl object-contain" />
+                  <p className="mt-2 break-all text-xs font-semibold text-emerald-700">{selectedFile?.name}</p>
+                  <div className="mt-3 flex flex-wrap justify-center gap-2">
+                    <button type="button" onClick={() => fileInputRef.current?.click()} className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white">Choose another</button>
+                    <button type="button" onClick={removePhoto} className="inline-flex items-center gap-1 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white"><Trash2 size={13} /> Remove</button>
+                  </div>
+                </div>
               ) : (
-                <button
-                  type="button"
-                  onClick={openFilePicker}
-                  className="flex min-h-40 w-full flex-col items-center justify-center p-4 text-center transition hover:bg-blue-50"
-                >
+                <div className="flex min-h-36 flex-col items-center justify-center text-center">
                   <span className="grid h-12 w-12 place-items-center rounded-2xl bg-white text-brand shadow-sm"><Camera size={23} /></span>
-                  <span className="mt-3 font-extrabold">Choose a photo</span>
-                  <span className="mt-1 text-xs text-slate-500">Select an image from your device</span>
-                </button>
+                  <p className="mt-3 font-extrabold">Add a photo of the issue</p>
+                  <div className="mt-4 flex flex-wrap justify-center gap-2">
+                    <button type="button" onClick={openCamera} className="inline-flex items-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-700"><Camera size={15} /> Take Photo</button>
+                    <button type="button" onClick={() => fileInputRef.current?.click()} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"><Upload size={15} /> Choose from Gallery</button>
+                  </div>
+                </div>
               )}
             </div>
-            {selectedFile && (
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                <p className="min-w-0 truncate text-xs font-semibold text-emerald-700"><Check size={13} className="mr-1 inline" />{selectedFile.name}</p>
-                <div className="flex items-center gap-3">
-                  <button type="button" onClick={openFilePicker} className="text-xs font-bold text-brand hover:underline">Change photo</button>
-                  <button type="button" onClick={removePhoto} className="inline-flex items-center gap-1 text-xs font-bold text-rose-700 hover:underline">
-                    <Trash2 size={13} /> Remove
-                  </button>
-                </div>
-              </div>
-            )}
+            {cameraError && <p role="alert" className="mt-2 text-xs font-semibold text-rose-700">{cameraError}</p>}
             {errors.photo && <p className="mt-2 text-xs font-semibold text-rose-700">{errors.photo}</p>}
           </div>
 
-          <div className="mt-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label htmlFor="manual-location" className="text-sm font-extrabold">Issue location <span className="text-rose-600">*</span></label>
-              <button
-                type="button"
-                onClick={detectLocation}
-                disabled={locating}
-                className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-brand transition hover:bg-blue-50 disabled:cursor-wait disabled:opacity-60"
-              >
-                <LocateFixed size={15} /> {locating ? 'Detecting…' : 'Detect My Location'}
-              </button>
+          {cameraOpen && (
+            <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-950 p-3">
+              <div className="mb-2 flex items-center justify-between text-sm font-bold text-white">
+                <span>Camera preview</span>
+                <button type="button" onClick={stopCamera} aria-label="Close camera" className="rounded-lg p-1 hover:bg-slate-800"><X size={18} /></button>
+              </div>
+              <video ref={videoRef} autoPlay playsInline className="max-h-72 w-full rounded-xl bg-black object-contain" />
+              <button type="button" onClick={capturePhoto} className="mt-3 w-full rounded-xl bg-blue-600 px-4 py-3 text-sm font-extrabold text-white hover:bg-blue-700">Capture Photo</button>
             </div>
-            {coordinates && (
-              <p className="mt-2 inline-flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
-                <MapPin size={14} />
-                GPS: {coordinates.latitude.toFixed(6)}, {coordinates.longitude.toFixed(6)}
-              </p>
-            )}
+          )}
+
+          <div className="mt-5">
+            <LocationPicker key={locationKey} onLocationChange={handleLocationChange} />
+            {selectedLocation && <p className="mt-2 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">Location selected successfully.</p>}
+
+            <label htmlFor="manual-location" className="mt-4 block text-sm font-extrabold">Or enter a street address / landmark</label>
             <input
               id="manual-location"
               type="text"
               value={manualLocation}
               onChange={(event) => {
                 setManualLocation(event.target.value)
-                if (event.target.value.trim() || coordinates) {
+                if (event.target.value.trim() || selectedLocation) {
                   setErrors((previous) => ({ ...previous, location: '' }))
                 }
               }}
@@ -302,17 +331,6 @@ function IssueReportForm({ user, onSubmitted }) {
               aria-invalid={Boolean(errors.location)}
               aria-describedby={errors.location ? 'location-error' : undefined}
             />
-            {locationFeedback && (
-              <p className={`mt-2 text-xs leading-5 ${
-                locationFeedback.type === 'error'
-                  ? 'text-rose-700'
-                  : locationFeedback.type === 'success'
-                    ? 'text-emerald-700'
-                    : 'text-slate-500'
-              }`}>
-                {locationFeedback.message}
-              </p>
-            )}
             {errors.location && <p id="location-error" className="mt-2 text-xs font-semibold text-rose-700">{errors.location}</p>}
           </div>
 
@@ -373,4 +391,4 @@ function IssueReportForm({ user, onSubmitted }) {
   )
 }
 
-export default IssueReportForm
+export default IssueReportForm;
