@@ -1,4 +1,3 @@
-
 import { useEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
@@ -28,6 +27,24 @@ import {
 const acceptedMimeTypes = ['image/jpeg', 'image/png']
 const acceptedExtensions = /\.(jpe?g|png)$/i
 const MAX_FILE_SIZE = 5 * 1024 * 1024
+const CIVIC_CONFIDENCE_THRESHOLD = 0.5
+
+function isUnrelatedCivicPhoto(result) {
+  if (!result || typeof result !== 'object') return false
+  if (result.is_civic_issue === false || result.valid_civic_issue === false) {
+    return true
+  }
+  const confidence =
+    typeof result.confidence === 'number' ? result.confidence : null
+  if (
+    confidence !== null &&
+    confidence < CIVIC_CONFIDENCE_THRESHOLD &&
+    !result.category
+  ) {
+    return true
+  }
+  return false
+}
 
 function IssueReportForm({ user, onSubmitted }) {
   const fileInputRef = useRef(null)
@@ -49,6 +66,7 @@ function IssueReportForm({ user, onSubmitted }) {
   const [severity, setSeverity] = useState('medium')
   const [department, setDepartment] = useState('')
   const [description, setDescription] = useState('')
+  const [photoBlockedAsUnrelated, setPhotoBlockedAsUnrelated] = useState(false)
 
   const [classifying, setClassifying] = useState(false)
   const [aiStatus, setAiStatus] = useState(null)
@@ -62,14 +80,12 @@ function IssueReportForm({ user, onSubmitted }) {
   const [submitting, setSubmitting] = useState(false)
   const [complaintId, setComplaintId] = useState('')
 
-  // Clean up the photo preview URL.
   useEffect(() => {
     if (!previewUrl) return undefined
 
     return () => URL.revokeObjectURL(previewUrl)
   }, [previewUrl])
 
-  // Stop the camera when the component is removed.
   useEffect(() => {
     return () => {
       streamRef.current?.getTracks().forEach(track => track.stop())
@@ -82,7 +98,6 @@ function IssueReportForm({ user, onSubmitted }) {
     setCameraOpen(false)
   }
 
-  // Validate selected image.
   const validatePhoto = file => {
     const validFile =
       acceptedMimeTypes.includes(file.type) ||
@@ -107,7 +122,6 @@ function IssueReportForm({ user, onSubmitted }) {
     return true
   }
 
-  // Open device camera.
   const openCamera = async () => {
     setCameraError('')
 
@@ -144,7 +158,6 @@ function IssueReportForm({ user, onSubmitted }) {
     }
   }
 
-  // Run Gemini AI classification.
   const runAiClassification = async (
     file,
     currentDescription = description,
@@ -154,6 +167,7 @@ function IssueReportForm({ user, onSubmitted }) {
     if (!file) return
 
     setClassifying(true)
+    setPhotoBlockedAsUnrelated(false)
 
     setAiStatus({
       type: 'info',
@@ -166,6 +180,32 @@ function IssueReportForm({ user, onSubmitted }) {
         description: currentDescription,
         locationText: currentLocation,
       })
+
+      setAiMeta({
+        confidence:
+          typeof result.confidence === 'number'
+            ? result.confidence
+            : 0,
+        fallbackUsed: Boolean(result.fallback_used),
+      })
+
+      if (isUnrelatedCivicPhoto(result)) {
+        setPhotoBlockedAsUnrelated(true)
+        setCategory('')
+        setDepartment('')
+        setAiStatus({
+          type: 'warning',
+          message:
+            result.reason ||
+            'This image does not look like a civic issue (such as a pothole, garbage, streetlight, or drainage problem). Please upload a valid civic issue photo.',
+        })
+        setErrors(previous => ({
+          ...previous,
+          photo:
+            'Unrelated photo detected. Upload a photo of a real civic issue to route a complaint.',
+        }))
+        return
+      }
 
       const resolvedCategory = ALLOWED_CATEGORIES.includes(result.category)
         ? result.category
@@ -186,14 +226,6 @@ function IssueReportForm({ user, onSubmitted }) {
         setDescription(result.short_description)
       }
 
-      setAiMeta({
-        confidence:
-          typeof result.confidence === 'number'
-            ? result.confidence
-            : 0,
-        fallbackUsed: Boolean(result.fallback_used),
-      })
-
       setAiStatus({
         type: result.fallback_used ? 'warning' : 'success',
         message: result.fallback_used
@@ -203,6 +235,7 @@ function IssueReportForm({ user, onSubmitted }) {
 
       setErrors(previous => ({
         ...previous,
+        photo: '',
         category: '',
         ...(result.short_description ? { description: '' } : {}),
       }))
@@ -219,7 +252,6 @@ function IssueReportForm({ user, onSubmitted }) {
     }
   }
 
-  // Select photo from gallery.
   const handleFileChange = async event => {
     const file = event.target.files?.[0]
     event.target.value = ''
@@ -230,6 +262,7 @@ function IssueReportForm({ user, onSubmitted }) {
 
     setSelectedFile(file)
     setPreviewUrl(URL.createObjectURL(file))
+    setPhotoBlockedAsUnrelated(false)
 
     setErrors(previous => ({ ...previous, photo: '' }))
     setSubmissionError('')
@@ -237,7 +270,6 @@ function IssueReportForm({ user, onSubmitted }) {
     await runAiClassification(file)
   }
 
-  // Capture photo using camera.
   const capturePhoto = () => {
     const video = videoRef.current
 
@@ -275,6 +307,7 @@ function IssueReportForm({ user, onSubmitted }) {
 
       setSelectedFile(file)
       setPreviewUrl(URL.createObjectURL(file))
+      setPhotoBlockedAsUnrelated(false)
 
       setErrors(previous => ({ ...previous, photo: '' }))
       setSubmissionError('')
@@ -285,11 +318,11 @@ function IssueReportForm({ user, onSubmitted }) {
     }, 'image/jpeg', 0.85)
   }
 
-  // Remove selected photo.
   const removePhoto = () => {
     setSelectedFile(null)
     setPreviewUrl('')
     setAiStatus(null)
+    setPhotoBlockedAsUnrelated(false)
 
     setAiMeta({
       confidence: 0,
@@ -302,7 +335,6 @@ function IssueReportForm({ user, onSubmitted }) {
     }))
   }
 
-  // Handle location selected from GPS or map.
   const handleLocationChange = location => {
     setSelectedLocation(location)
 
@@ -312,7 +344,6 @@ function IssueReportForm({ user, onSubmitted }) {
     }))
   }
 
-  // Submit complaint to Supabase.
   const handleSubmit = async event => {
     event.preventDefault()
 
@@ -323,6 +354,9 @@ function IssueReportForm({ user, onSubmitted }) {
 
     if (!selectedFile) {
       nextErrors.photo = 'Please upload a photo of the issue.'
+    } else if (photoBlockedAsUnrelated) {
+      nextErrors.photo =
+        'Unrelated photo detected. Upload a valid civic issue photo before submitting.'
     }
 
     if (!selectedLocation && !manualLocation.trim()) {
@@ -350,7 +384,6 @@ function IssueReportForm({ user, onSubmitted }) {
     setSubmitting(true)
 
     try {
-      // Upload photo to Supabase Storage.
       const { publicUrl } = await uploadIssuePhoto(
         selectedFile,
         user.id,
@@ -360,7 +393,6 @@ function IssueReportForm({ user, onSubmitted }) {
       const finalDepartment =
         department || resolveDepartment(category)
 
-      // Save complaint details in Supabase Database.
       const savedComplaint = await createComplaint({
         citizenId: user.id,
         imageUrl: publicUrl,
@@ -385,15 +417,13 @@ function IssueReportForm({ user, onSubmitted }) {
       })
 
       setComplaintId(savedComplaint.id)
-
-      // Notify Dashboard that a complaint was submitted.
       onSubmitted?.(savedComplaint)
 
-      // Reset form after successful submission.
       setSelectedFile(null)
       setPreviewUrl('')
       setSelectedLocation(null)
       setManualLocation('')
+      setPhotoBlockedAsUnrelated(false)
 
       setImageKey(previous => previous + 1)
       setLocationKey(previous => previous + 1)
@@ -431,7 +461,6 @@ function IssueReportForm({ user, onSubmitted }) {
     >
       <div className="mx-auto grid max-w-7xl gap-12 px-5 lg:grid-cols-[.9fr_1.1fr] lg:items-center lg:px-8">
 
-        {/* Left side information */}
         <div>
           <p className="text-xs font-extrabold uppercase tracking-[.18em] text-blue-300">
             Your city. Your voice.
@@ -460,7 +489,6 @@ function IssueReportForm({ user, onSubmitted }) {
           </div>
         </div>
 
-        {/* Complaint form */}
         <form
           onSubmit={handleSubmit}
           noValidate
@@ -480,7 +508,6 @@ function IssueReportForm({ user, onSubmitted }) {
             </span>
           </div>
 
-          {/* Success message */}
           {complaintId && (
             <div
               role="status"
@@ -511,7 +538,6 @@ function IssueReportForm({ user, onSubmitted }) {
             </div>
           )}
 
-          {/* Hidden file input */}
           <input
             key={imageKey}
             ref={fileInputRef}
@@ -523,7 +549,6 @@ function IssueReportForm({ user, onSubmitted }) {
             aria-label="Choose an issue photo"
           />
 
-          {/* Photo upload section */}
           <div className="mt-6">
             <div className="flex items-center justify-between">
               <label
@@ -635,7 +660,6 @@ function IssueReportForm({ user, onSubmitted }) {
             )}
           </div>
 
-          {/* Camera preview */}
           {cameraOpen && (
             <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-950 p-3">
               <div className="mb-2 flex items-center justify-between text-sm font-bold text-white">
@@ -668,7 +692,6 @@ function IssueReportForm({ user, onSubmitted }) {
             </div>
           )}
 
-          {/* AI classification status */}
           {aiStatus && (
             <div
               role="status"
@@ -696,7 +719,6 @@ function IssueReportForm({ user, onSubmitted }) {
             </div>
           )}
 
-          {/* Location section */}
           <div className="mt-5">
             <LocationPicker
               key={locationKey}
@@ -748,7 +770,6 @@ function IssueReportForm({ user, onSubmitted }) {
             )}
           </div>
 
-          {/* Category and severity */}
           <div className="mt-5 grid gap-4 sm:grid-cols-[1.4fr_.6fr]">
             <div>
               <label
@@ -818,8 +839,7 @@ function IssueReportForm({ user, onSubmitted }) {
             </div>
           </div>
 
-          {/* Department */}
-          {department && (
+          {department && !photoBlockedAsUnrelated && (
             <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
               <Building2 size={15} className="shrink-0 text-brand" />
 
@@ -832,7 +852,6 @@ function IssueReportForm({ user, onSubmitted }) {
             </div>
           )}
 
-          {/* Description */}
           <div className="mt-5">
             <label
               htmlFor="issue-description"
@@ -866,7 +885,6 @@ function IssueReportForm({ user, onSubmitted }) {
             )}
           </div>
 
-          {/* Submission error */}
           {submissionError && (
             <p
               role="alert"
@@ -877,7 +895,6 @@ function IssueReportForm({ user, onSubmitted }) {
             </p>
           )}
 
-          {/* Submit button */}
           <button
             type="submit"
             disabled={submitting || classifying}
