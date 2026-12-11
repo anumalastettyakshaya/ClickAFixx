@@ -56,8 +56,8 @@ function App() {
 
   if (booting) {
     return (
-      <div className="grid min-h-screen place-items-center bg-[#f7f9fc] text-sm font-bold text-slate-600">
-        Loading ClickaFix...
+      <div className="grid min-h-screen place-items-center bg-slate-50 text-sm font-bold text-slate-600">
+        Loading ClickAFix...
       </div>
     )
   }

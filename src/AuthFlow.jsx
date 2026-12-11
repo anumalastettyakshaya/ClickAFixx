@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ArrowLeft, ArrowRight, ShieldCheck } from 'lucide-react'
+import { UtilityBar } from './components/Portal'
 import { signInUser, signUpCitizen } from './services/authService'
 
 function AuthFlow({ mode, onModeChange, onBack, onAuthenticated }) {
@@ -36,17 +37,19 @@ function AuthFlow({ mode, onModeChange, onBack, onAuthenticated }) {
   }
 
   return (
-    <main className="min-h-screen bg-[#f7f9fc] px-5 py-10 text-ink sm:py-16">
+    <>
+    <UtilityBar />
+    <main id="main" className="min-h-screen bg-slate-50 px-5 py-10 text-ink sm:py-16">
       <div className="mx-auto max-w-5xl">
         <button type="button" onClick={onBack} className="inline-flex items-center gap-2 text-sm font-bold text-slate-600 transition hover:text-brand">
-          <ArrowLeft size={17} /> Back to ClickaFix
+          <ArrowLeft size={17} /> Back to ClickAFix
         </button>
         <div className="mt-8 grid overflow-hidden rounded-[2rem] bg-white shadow-soft md:grid-cols-[.9fr_1.1fr]">
-          <div className="flex flex-col justify-between bg-[#12213d] p-8 text-white sm:p-10">
-            <a href="/" className="text-xl font-extrabold tracking-tight">Clicka<span className="text-blue-300">Fix</span></a>
+          <div className="flex flex-col justify-between bg-navy p-8 text-white sm:p-10">
+            <a href="/" className="flex items-center gap-3 text-xl font-bold"><img src="/portal/emblem.png" alt="" className="h-14 w-14 rounded-full bg-white" />ClickAFix</a>
             <div className="my-12">
-              <span className="grid h-12 w-12 place-items-center rounded-2xl bg-white/10 text-blue-200"><ShieldCheck size={24} /></span>
-              <h1 className="mt-6 text-3xl font-black leading-tight">A better city starts with your voice.</h1>
+              <span className="grid h-12 w-12 place-items-center rounded-2xl bg-white/10 text-white"><ShieldCheck size={24} /></span>
+              <h1 className="mt-6 text-3xl font-bold leading-tight">Citizen and department login</h1>
               <p className="mt-4 leading-7 text-slate-300">Sign in to report civic issues, track resolution updates, or manage assigned department complaints.</p>
             </div>
             <p className="text-xs leading-5 text-slate-400">Public signups create citizen accounts. Department official accounts are provisioned by administrators.</p>
@@ -70,7 +73,7 @@ function AuthFlow({ mode, onModeChange, onBack, onAuthenticated }) {
               </button>
             </div>
 
-            <h2 className="mt-8 text-2xl font-black">{mode === 'signup' ? 'Create your citizen account' : 'Welcome back'}</h2>
+            <h2 className="mt-8 text-2xl font-bold">{mode === 'signup' ? 'Create your citizen account' : 'Welcome back'}</h2>
             <p className="mt-2 text-sm leading-6 text-slate-500">
               {mode === 'signup' ? 'Enter your details to register as a citizen.' : 'Sign in with your citizen or official credentials.'}
             </p>
@@ -96,7 +99,7 @@ function AuthFlow({ mode, onModeChange, onBack, onAuthenticated }) {
                     required
                     value={name}
                     onChange={(event) => setName(event.target.value)}
-                    className="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition focus:border-brand focus:ring-4 focus:ring-blue-100"
+                    className="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition focus:border-brand focus:ring-4 focus:ring-brand-light"
                     placeholder="Your name"
                   />
                 </div>
@@ -110,7 +113,7 @@ function AuthFlow({ mode, onModeChange, onBack, onAuthenticated }) {
                   required
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
-                  className="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition focus:border-brand focus:ring-4 focus:ring-blue-100"
+                  className="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition focus:border-brand focus:ring-4 focus:ring-brand-light"
                   placeholder="you@example.com"
                 />
               </div>
@@ -124,14 +127,14 @@ function AuthFlow({ mode, onModeChange, onBack, onAuthenticated }) {
                   minLength={6}
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
-                  className="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition focus:border-brand focus:ring-4 focus:ring-blue-100"
+                  className="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition focus:border-brand focus:ring-4 focus:ring-brand-light"
                   placeholder="Minimum 6 characters"
                 />
               </div>
               <button
                 type="submit"
                 disabled={loading}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-5 py-3.5 text-sm font-extrabold text-white shadow-lg shadow-blue-200 transition hover:bg-blue-700 disabled:cursor-wait disabled:opacity-60"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-5 py-3.5 text-sm font-bold text-white shadow-lg  transition hover:bg-brand-dark disabled:cursor-wait disabled:opacity-60"
               >
                 {loading ? 'Please wait...' : mode === 'signup' ? 'Create Account' : 'Log In'} <ArrowRight size={17} />
               </button>
@@ -140,6 +143,7 @@ function AuthFlow({ mode, onModeChange, onBack, onAuthenticated }) {
         </div>
       </div>
     </main>
+    </>
   )
 }
 
