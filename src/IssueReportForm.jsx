@@ -39,6 +39,7 @@ function SectionHeading({ number, title }) {
     </div>
   );
 }
+
 const acceptedExtensions = /\.(jpe?g|png)$/i;
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
 const CIVIC_CONFIDENCE_THRESHOLD = 0.5;
@@ -200,7 +201,7 @@ function IssueReportForm({ user, onSubmitted }) {
 
     setAiStatus({
       type: "info",
-      message: "Checking photograph...",
+      message: "Analyzing photo with Gemini AI...",
     });
 
     try {
@@ -255,8 +256,8 @@ function IssueReportForm({ user, onSubmitted }) {
       setAiStatus({
         type: result.fallback_used ? "warning" : "success",
         message: result.fallback_used
-          ? "Please check the suggested details before submitting."
-          : `Suggested from your photograph: ${resolvedCategory}, ${resolvedDepartment}. Please verify.`,
+          ? "AI confidence was low. Please review the suggested details."
+          : `AI detected "${resolvedCategory}" and routed it to ${resolvedDepartment}.`,
       });
 
       setErrors((previous) => ({
@@ -270,7 +271,7 @@ function IssueReportForm({ user, onSubmitted }) {
 
       setAiStatus({
         type: "warning",
-        message: "Category could not be suggested. Please select it manually.",
+        message: "AI classification failed. Please select the category manually.",
       });
     } finally {
       setClassifying(false);
