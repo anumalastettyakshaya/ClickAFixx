@@ -13,11 +13,14 @@ import {
   Upload,
   X,
 } from 'lucide-react'
-
 import LocationPicker from './components/report/LocationPicker'
 import { classifyCivicIssue } from './services/aiService'
 import { uploadIssuePhoto } from './services/storageService'
-import { createComplaint } from './services/complaintService'
+import {
+  createComplaint,
+  findDuplicateComplaint,
+  upvoteComplaint,
+} from './services/complaintService'
 import {
   ALLOWED_CATEGORIES,
   ALLOWED_SEVERITIES,
@@ -41,7 +44,8 @@ function isUnrelatedCivicPhoto(result) {
     !normalizedCategory ||
     normalizedCategory === 'other' ||
     normalizedCategory === 'none' ||
-    normalizedCategory === 'invalid'
+    normalizedCategory === 'invalid' ||
+    normalizedCategory === 'unrelated'
   ) {
     return true
   }
@@ -83,6 +87,10 @@ function IssueReportForm({ user, onSubmitted }) {
     confidence: 0,
     fallbackUsed: false,
   })
+
+  const [duplicateMatch, setDuplicateMatch] = useState(null)
+  const [upvotingDuplicate, setUpvotingDuplicate] = useState(false)
+  const [duplicateUpvoted, setDuplicateUpvoted] = useState(false)
 
   const [errors, setErrors] = useState({})
   const [submissionError, setSubmissionError] = useState('')
@@ -199,17 +207,17 @@ function IssueReportForm({ user, onSubmitted }) {
       })
 
       if (isUnrelatedCivicPhoto(result)) {
-  setPhotoBlockedAsUnrelated(true)
-  setCategory('')
-  setDepartment('')
-  setAiStatus('')
-  setErrors((prev) => ({
-    ...prev,
-    photo:
-      'Please upload a valid civic issue photo (such as a pothole, garbage, streetlight, or drainage problem). Non-civic photos cannot be routed to a department.',
-  }))
-  return
-}
+        setPhotoBlockedAsUnrelated(true)
+        setCategory('')
+        setDepartment('')
+        setAiStatus(null)
+        setErrors(previous => ({
+          ...previous,
+          photo:
+            'Please upload a valid civic issue photo (such as a pothole, garbage, streetlight, or drainage problem). Non-civic photos cannot be routed to a department.',
+        }))
+        return
+      }
 
       const resolvedCategory = ALLOWED_CATEGORIES.includes(result.category)
         ? result.category
@@ -267,6 +275,8 @@ function IssueReportForm({ user, onSubmitted }) {
     setSelectedFile(file)
     setPreviewUrl(URL.createObjectURL(file))
     setPhotoBlockedAsUnrelated(false)
+    setDuplicateMatch(null)
+    setDuplicateUpvoted(false)
 
     setErrors(previous => ({ ...previous, photo: '' }))
     setSubmissionError('')
@@ -312,6 +322,8 @@ function IssueReportForm({ user, onSubmitted }) {
       setSelectedFile(file)
       setPreviewUrl(URL.createObjectURL(file))
       setPhotoBlockedAsUnrelated(false)
+      setDuplicateMatch(null)
+      setDuplicateUpvoted(false)
 
       setErrors(previous => ({ ...previous, photo: '' }))
       setSubmissionError('')
@@ -327,6 +339,8 @@ function IssueReportForm({ user, onSubmitted }) {
     setPreviewUrl('')
     setAiStatus(null)
     setPhotoBlockedAsUnrelated(false)
+    setDuplicateMatch(null)
+    setDuplicateUpvoted(false)
 
     setAiMeta({
       confidence: 0,
@@ -341,6 +355,8 @@ function IssueReportForm({ user, onSubmitted }) {
 
   const handleLocationChange = location => {
     setSelectedLocation(location)
+    setDuplicateMatch(null)
+    setDuplicateUpvoted(false)
 
     setErrors(previous => ({
       ...previous,
@@ -388,6 +404,23 @@ function IssueReportForm({ user, onSubmitted }) {
     setSubmitting(true)
 
     try {
+      setDuplicateMatch(null)
+      setDuplicateUpvoted(false)
+
+      const existingMatch = await findDuplicateComplaint({
+        category,
+        latitude: selectedLocation?.latitude ?? null,
+        longitude: selectedLocation?.longitude ?? null,
+        manualLocation:
+          manualLocation.trim() || selectedLocation?.address || '',
+      })
+
+      if (existingMatch) {
+        setDuplicateMatch(existingMatch)
+        setSubmitting(false)
+        return
+      }
+
       const { publicUrl } = await uploadIssuePhoto(
         selectedFile,
         user.id,
@@ -404,18 +437,14 @@ function IssueReportForm({ user, onSubmitted }) {
         severity,
         department: finalDepartment,
         description: description.trim(),
-
         latitude: selectedLocation?.latitude ?? null,
         longitude: selectedLocation?.longitude ?? null,
-
         location:
           manualLocation.trim() ||
           selectedLocation?.address ||
           '',
-
         locationSource:
           selectedLocation?.source?.toLowerCase() || 'manual',
-
         aiConfidence: aiMeta.confidence,
         aiFallbackUsed: aiMeta.fallbackUsed,
       })
@@ -428,6 +457,8 @@ function IssueReportForm({ user, onSubmitted }) {
       setSelectedLocation(null)
       setManualLocation('')
       setPhotoBlockedAsUnrelated(false)
+      setDuplicateMatch(null)
+      setDuplicateUpvoted(false)
 
       setImageKey(previous => previous + 1)
       setLocationKey(previous => previous + 1)
@@ -455,6 +486,37 @@ function IssueReportForm({ user, onSubmitted }) {
       )
     } finally {
       setSubmitting(false)
+    }
+  }
+
+  const handleUpvoteExisting = async () => {
+    if (!duplicateMatch?.complaint?.dbId) return
+
+    setUpvotingDuplicate(true)
+    setSubmissionError('')
+
+    try {
+      const res = await upvoteComplaint(duplicateMatch.complaint.dbId)
+      setDuplicateUpvoted(res.upvoted)
+      setDuplicateMatch(previous =>
+        previous
+          ? {
+              ...previous,
+              complaint: {
+                ...previous.complaint,
+                upvotesCount: res.upvotesCount,
+              },
+            }
+          : null
+      )
+    } catch (error) {
+      setSubmissionError(
+        error instanceof Error
+          ? error.message
+          : 'Could not register your upvote. Please try again.'
+      )
+    } finally {
+      setUpvotingDuplicate(false)
     }
   }
 
@@ -748,6 +810,8 @@ function IssueReportForm({ user, onSubmitted }) {
               value={manualLocation}
               onChange={event => {
                 setManualLocation(event.target.value)
+                setDuplicateMatch(null)
+                setDuplicateUpvoted(false)
 
                 if (event.target.value.trim() || selectedLocation) {
                   setErrors(previous => ({
@@ -790,6 +854,8 @@ function IssueReportForm({ user, onSubmitted }) {
                   const nextCategory = event.target.value
 
                   setCategory(nextCategory)
+                  setDuplicateMatch(null)
+                  setDuplicateUpvoted(false)
 
                   setDepartment(
                     nextCategory ? resolveDepartment(nextCategory) : ''
@@ -889,6 +955,40 @@ function IssueReportForm({ user, onSubmitted }) {
             )}
           </div>
 
+          {duplicateMatch && (
+            <div
+              role="alert"
+              className="mt-5 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950"
+            >
+              <p className="font-extrabold">
+                Similar open issue already reported ({duplicateMatch.complaint.id})
+              </p>
+
+              <p className="mt-1 text-xs leading-5 text-amber-900">
+                {duplicateMatch.complaint.description} — Status:{' '}
+                <strong>{duplicateMatch.complaint.status}</strong> (
+                {duplicateMatch.complaint.upvotesCount} citizens affected
+                {duplicateMatch.distanceMeters !== null
+                  ? `, ${duplicateMatch.distanceMeters} m away`
+                  : ''}
+                ).
+              </p>
+
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleUpvoteExisting}
+                  disabled={upvotingDuplicate}
+                  className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-amber-700 disabled:opacity-60"
+                >
+                  {duplicateUpvoted
+                    ? `Upvoted (+1) · ${duplicateMatch.complaint.upvotesCount} affected`
+                    : "I'm facing this too (+1)"}
+                </button>
+              </div>
+            </div>
+          )}
+
           {submissionError && (
             <p
               role="alert"
@@ -916,4 +1016,4 @@ function IssueReportForm({ user, onSubmitted }) {
   )
 }
 
-export default IssueReportForm;
+export default IssueReportForm
