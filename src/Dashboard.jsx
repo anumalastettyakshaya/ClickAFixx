@@ -1,9 +1,9 @@
-
 import { useCallback, useEffect, useState } from 'react'
 import {
   ArrowRight,
   BarChart3,
   Building2,
+  Camera,
   Check,
   Clock3,
   FileText,
@@ -12,6 +12,7 @@ import {
   MapPin,
   MessageSquare,
   ShieldCheck,
+  ThumbsUp,
   UserRound,
   Users,
 } from 'lucide-react'
@@ -24,9 +25,10 @@ import {
   listDepartmentComplaints,
   listMyComplaints,
   updateComplaintStatus,
+  upvoteComplaint,
 } from './services/complaintService'
+import { uploadIssuePhoto } from './services/storageService'
 
-// Dashboard tabs
 const citizenTabs = [
   { id: 'home', label: 'Home', icon: LayoutDashboard },
   { id: 'submit', label: 'Submit a Report', icon: FileText },
@@ -43,13 +45,9 @@ const officialTabs = [
   { id: 'profile', label: 'Profile', icon: UserRound },
 ]
 
-// Get GPS coordinates from either nested or flat complaint data.
 function getCoordinates(report) {
-  const latitude =
-    report.location?.latitude ?? report.latitude
-
-  const longitude =
-    report.location?.longitude ?? report.longitude
+  const latitude = report.location?.latitude ?? report.latitude
+  const longitude = report.location?.longitude ?? report.longitude
 
   const valid =
     latitude != null &&
@@ -69,7 +67,21 @@ function getCoordinates(report) {
   }
 }
 
-// Display the complaint's location.
+function calculateDistanceMeters(lat1, lon1, lat2, lon2) {
+  const toRad = deg => (deg * Math.PI) / 180
+  const R = 6371000
+  const dLat = toRad(lat2 - lat1)
+  const dLon = toRad(lon2 - lon1)
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) *
+      Math.cos(toRad(lat2)) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2)
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+  return Math.round(R * c)
+}
+
 function reportLocation(report) {
   const manual =
     typeof report.location === 'string'
@@ -81,9 +93,7 @@ function reportLocation(report) {
   const coordinates = getCoordinates(report)
 
   if (coordinates) {
-    const formatted =
-      `${coordinates.latitude.toFixed(6)}, ${coordinates.longitude.toFixed(6)}`
-
+    const formatted = `${coordinates.latitude.toFixed(6)}, ${coordinates.longitude.toFixed(6)}`
     return manual ? `${manual} · ${formatted}` : formatted
   }
 
@@ -117,26 +127,80 @@ function StatusBadge({ status = 'Reported' }) {
   )
 }
 
-// Reusable complaint card.
-function ReportCard({ report, action }) {
+function PriorityBadge({ upvotesCount = 1 }) {
+  if (upvotesCount >= 3) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-3 py-1 text-xs font-extrabold text-rose-800">
+        Critical Priority · {upvotesCount} citizens affected
+      </span>
+    )
+  }
+
+  if (upvotesCount > 1) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-3 py-1 text-xs font-extrabold text-amber-800">
+        High Priority · {upvotesCount} citizens affected
+      </span>
+    )
+  }
+
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">
+      1 citizen reported
+    </span>
+  )
+}
+
+function ReportCard({ report, action, showPriority = false }) {
   const image = report.photo || report.imageUrl
+  const latestResolution =
+    report.status === 'Resolved' && report.resolutionPhotos?.length > 0
+      ? report.resolutionPhotos[report.resolutionPhotos.length - 1]
+      : null
 
   return (
     <article className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
       <div className="flex flex-col gap-4 p-4 sm:flex-row sm:p-5">
         {image && (
-          <img
-            src={image}
-            alt={`Photo for complaint ${report.id || report.dbId}`}
-            className="h-28 w-full shrink-0 rounded-xl bg-slate-100 object-cover sm:w-32"
-          />
+          <div className="flex shrink-0 flex-col gap-2 sm:w-36">
+            <div>
+              {latestResolution && (
+                <span className="mb-1 block text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                  Before (Reported)
+                </span>
+              )}
+              <img
+                src={image}
+                alt={`Photo for complaint ${report.id || report.dbId}`}
+                className="h-28 w-full rounded-xl bg-slate-100 object-cover"
+              />
+            </div>
+
+            {latestResolution && (
+              <div>
+                <span className="mb-1 block text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">
+                  After (Resolved)
+                </span>
+                <img
+                  src={latestResolution.imageUrl}
+                  alt={`Resolution proof for ${report.id || report.dbId}`}
+                  className="h-28 w-full rounded-xl border border-emerald-200 bg-emerald-50 object-cover"
+                />
+              </div>
+            )}
+          </div>
         )}
 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="font-black text-ink">
-              {report.id || report.dbId || 'Complaint'}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-black text-ink">
+                {report.id || report.dbId || 'Complaint'}
+              </p>
+              {showPriority && (
+                <PriorityBadge upvotesCount={report.upvotesCount ?? 1} />
+              )}
+            </div>
 
             <StatusBadge status={report.status} />
           </div>
@@ -155,11 +219,15 @@ function ReportCard({ report, action }) {
             {report.description || 'No description provided.'}
           </p>
 
+          {latestResolution?.notes && (
+            <p className="mt-2 rounded-xl bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+              <strong>Official resolution remarks:</strong>{' '}
+              {latestResolution.notes}
+            </p>
+          )}
+
           <p className="mt-3 flex items-start gap-2 text-xs leading-5 text-slate-500">
-            <MapPin
-              size={14}
-              className="mt-0.5 shrink-0 text-brand"
-            />
+            <MapPin size={14} className="mt-0.5 shrink-0 text-brand" />
             {reportLocation(report)}
           </p>
 
@@ -208,39 +276,31 @@ function StatCard({
 
       <p className="mt-4 text-3xl font-black">{value}</p>
 
-      <p className="mt-1 text-sm font-semibold text-slate-500">
-        {label}
-      </p>
+      <p className="mt-1 text-sm font-semibold text-slate-500">{label}</p>
     </div>
   )
 }
 
-// Citizen dashboard content.
 function CitizenContent({
   tab,
   user,
   ownReports,
   allReports,
+  upvotingId,
+  onToggleUpvote,
   onOpenTab,
   onReportSubmitted,
 }) {
   const recent = ownReports.slice(0, 3)
 
   if (tab === 'submit') {
-    return (
-      <IssueReportForm
-        user={user}
-        onSubmitted={onReportSubmitted}
-      />
-    )
+    return <IssueReportForm user={user} onSubmitted={onReportSubmitted} />
   }
 
   if (tab === 'reports') {
     return (
       <section>
-        <h1 className="text-2xl font-black sm:text-3xl">
-          My Reports
-        </h1>
+        <h1 className="text-2xl font-black sm:text-3xl">My Reports</h1>
 
         <p className="mt-2 text-slate-500">
           Follow the progress of the issues you have reported.
@@ -252,6 +312,7 @@ function CitizenContent({
               <ReportCard
                 key={report.dbId || report.id}
                 report={report}
+                showPriority
               />
             ))
           ) : (
@@ -277,22 +338,49 @@ function CitizenContent({
   if (tab === 'community') {
     return (
       <section>
-        <h1 className="text-2xl font-black sm:text-3xl">
-          Community reports
-        </h1>
+        <h1 className="text-2xl font-black sm:text-3xl">Community reports</h1>
 
         <p className="mt-2 text-slate-500">
-          Public civic issues reported across ClickaFix.
+          Public civic issues reported across ClickaFix. Upvote active issues to
+          boost department priority.
         </p>
 
         <div className="mt-7 space-y-4">
           {allReports.length ? (
-            allReports.map(report => (
-              <ReportCard
-                key={report.dbId || report.id}
-                report={report}
-              />
-            ))
+            allReports.map(report => {
+              const hasUpvoted = (report.upvotedByUserIds || []).includes(
+                user.id
+              )
+              const isOpen = report.status !== 'Resolved'
+              const busy = upvotingId === report.dbId
+
+              return (
+                <ReportCard
+                  key={report.dbId || report.id}
+                  report={report}
+                  showPriority
+                  action={
+                    isOpen && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => onToggleUpvote(report)}
+                        className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold transition disabled:opacity-50 ${
+                          hasUpvoted
+                            ? 'bg-brand text-white'
+                            : 'border border-slate-300 bg-slate-50 text-slate-700 hover:bg-blue-50 hover:text-brand'
+                        }`}
+                      >
+                        <ThumbsUp size={14} />
+                        {hasUpvoted
+                          ? `Facing this issue too · ${report.upvotesCount ?? 1}`
+                          : `I'm facing this too (+1) · ${report.upvotesCount ?? 1}`}
+                      </button>
+                    )
+                  }
+                />
+              )
+            })
           ) : (
             <EmptyState
               title="Your community feed is quiet"
@@ -316,12 +404,11 @@ function CitizenContent({
             Citizen workspace
           </p>
 
-          <h1 className="mt-3 text-3xl font-black">
-            Welcome, {user.name}
-          </h1>
+          <h1 className="mt-3 text-3xl font-black">Welcome, {user.name}</h1>
 
           <p className="mt-3 max-w-xl leading-7 text-slate-300">
-            Report a civic issue and keep track of the response from your community.
+            Report a civic issue and keep track of the response from your
+            community.
           </p>
         </div>
 
@@ -344,18 +431,18 @@ function CitizenContent({
 
         <StatCard
           label="In progress"
-          value={ownReports.filter(
-            report => report.status === 'In Progress'
-          ).length}
+          value={
+            ownReports.filter(report => report.status === 'In Progress').length
+          }
           icon={Clock3}
           tint="bg-amber-50 text-amber-700"
         />
 
         <StatCard
           label="Resolved"
-          value={ownReports.filter(
-            report => report.status === 'Resolved'
-          ).length}
+          value={
+            ownReports.filter(report => report.status === 'Resolved').length
+          }
           icon={Check}
           tint="bg-emerald-50 text-emerald-700"
         />
@@ -380,6 +467,7 @@ function CitizenContent({
               <ReportCard
                 key={report.dbId || report.id}
                 report={report}
+                showPriority
               />
             ))
           ) : (
@@ -403,15 +491,187 @@ function CitizenContent({
   )
 }
 
-// Department official dashboard content.
+function ResolutionProofPanel({ report, busy, onSubmitProof, onCancel }) {
+  const [proofFile, setProofFile] = useState(null)
+  const [remarks, setRemarks] = useState('')
+  const [verifyingGps, setVerifyingGps] = useState(false)
+  const [gpsCheck, setGpsCheck] = useState(null)
+  const [localError, setLocalError] = useState('')
+
+  const reportCoords = getCoordinates(report)
+
+  const handleVerifyLocation = () => {
+    setLocalError('')
+
+    if (!navigator.geolocation) {
+      setLocalError('Geolocation is not supported in this browser.')
+      return
+    }
+
+    setVerifyingGps(true)
+
+    navigator.geolocation.getCurrentPosition(
+      position => {
+        const currentLat = position.coords.latitude
+        const currentLon = position.coords.longitude
+
+        if (reportCoords) {
+          const distance = calculateDistanceMeters(
+            currentLat,
+            currentLon,
+            reportCoords.latitude,
+            reportCoords.longitude
+          )
+          const withinRadius = distance <= 150
+
+          setGpsCheck({
+            latitude: currentLat,
+            longitude: currentLon,
+            distanceMeters: distance,
+            verified: withinRadius,
+            hasReportCoords: true,
+          })
+
+          if (!withinRadius) {
+            setLocalError(
+              `You are ${distance} meters away from the reported site. Move within 150 meters to resolve.`
+            )
+          }
+        } else {
+          setGpsCheck({
+            latitude: currentLat,
+            longitude: currentLon,
+            distanceMeters: null,
+            verified: true,
+            hasReportCoords: false,
+          })
+        }
+
+        setVerifyingGps(false)
+      },
+      err => {
+        setVerifyingGps(false)
+        setLocalError(
+          err?.code === 1
+            ? 'Location permission denied. Enable GPS access to verify site visit.'
+            : 'Unable to capture live GPS location. Please try again.'
+        )
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    )
+  }
+
+  const canSubmit =
+    Boolean(proofFile) && Boolean(gpsCheck?.verified) && !busy
+
+  const handleSubmit = async e => {
+    e.preventDefault()
+    if (!canSubmit) return
+
+    await onSubmitProof(report, {
+      proofFile,
+      remarks,
+      verifiedLatitude: gpsCheck.latitude,
+      verifiedLongitude: gpsCheck.longitude,
+      distanceMeters: gpsCheck.distanceMeters,
+      locationVerified: gpsCheck.verified,
+    })
+  }
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="mt-3 space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4"
+    >
+      <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-900">
+        On-Site Resolution Verification
+      </p>
+
+      <div>
+        <label className="block text-xs font-bold text-slate-700">
+          After-fix proof photo (JPG/PNG, max 5 MB) *
+        </label>
+        <input
+          type="file"
+          accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+          onChange={e => {
+            setLocalError('')
+            setProofFile(e.target.files?.[0] || null)
+          }}
+          className="mt-1.5 block w-full text-xs text-slate-700 file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-700 file:px-3 file:py-1.5 file:text-xs file:font-bold file:text-white"
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={handleVerifyLocation}
+          disabled={verifyingGps || busy}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-700 bg-white px-3 py-1.5 text-xs font-extrabold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+        >
+          <MapPin size={14} />
+          {verifyingGps ? 'Checking GPS...' : 'Verify My Location'}
+        </button>
+
+        {gpsCheck?.verified && (
+          <span className="text-xs font-bold text-emerald-800">
+            {gpsCheck.hasReportCoords
+              ? `Location verified (${gpsCheck.distanceMeters} m from site)`
+              : 'Official visit GPS recorded (manual-address report)'}
+          </span>
+        )}
+      </div>
+
+      <div>
+        <label className="block text-xs font-bold text-slate-700">
+          Resolution remarks (optional)
+        </label>
+        <input
+          type="text"
+          value={remarks}
+          onChange={e => setRemarks(e.target.value)}
+          placeholder="Describe the repair or cleanup completed..."
+          className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-ink outline-none focus:border-emerald-600"
+        />
+      </div>
+
+      {localError && (
+        <p className="text-xs font-semibold text-rose-700">{localError}</p>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="submit"
+          disabled={!canSubmit}
+          className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {busy ? 'Saving proof...' : 'Confirm & Mark Resolved'}
+        </button>
+
+        <button
+          type="button"
+          onClick={onCancel}
+          disabled={busy}
+          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
+  )
+}
+
 function OfficialContent({
   tab,
   user,
   deptReports,
   updatingId,
   onUpdateReport,
+  onResolveWithProof,
   onOpenTab,
 }) {
+  const [proofOpenId, setProofOpenId] = useState('')
+
   const activeReports = deptReports.filter(
     report => report.status !== 'Resolved'
   )
@@ -420,7 +680,6 @@ function OfficialContent({
     report => report.status === 'Resolved'
   )
 
-  // Prepare GPS complaints for the interactive map.
   const mapComplaints = deptReports
     .map(report => {
       const coordinates = getCoordinates(report)
@@ -431,10 +690,7 @@ function OfficialContent({
         id: report.dbId || report.id,
         title: report.id || report.dbId,
         category: report.category,
-        status:
-          report.status === 'Reported'
-            ? 'Pending'
-            : report.status,
+        status: report.status === 'Reported' ? 'Pending' : report.status,
         description: report.description,
         latitude: coordinates.latitude,
         longitude: coordinates.longitude,
@@ -452,38 +708,52 @@ function OfficialContent({
 
         <p className="mt-2 text-slate-500">
           Department queue for{' '}
-          <strong className="text-ink">{user.department}</strong>.
+          <strong className="text-ink">{user.department}</strong> (ordered by
+          highest citizen upvotes).
         </p>
 
         <div className="mt-7 space-y-4">
           {activeReports.length ? (
             activeReports.map(report => {
-              const busy =
-                updatingId === report.dbId
+              const busy = updatingId === report.dbId
+              const isProofOpen = proofOpenId === report.dbId
 
               return (
                 <ReportCard
                   key={report.dbId || report.id}
                   report={report}
+                  showPriority
                   action={
                     report.status === 'In Progress' ? (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() =>
-                          onUpdateReport(report, 'Resolved')
-                        }
-                        className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
-                      >
-                        {busy ? 'Updating...' : 'Mark as resolved'}
-                      </button>
+                      isProofOpen ? (
+                        <ResolutionProofPanel
+                          report={report}
+                          busy={busy}
+                          onCancel={() => setProofOpenId('')}
+                          onSubmitProof={async (targetReport, proofPayload) => {
+                            const ok = await onResolveWithProof(
+                              targetReport,
+                              proofPayload
+                            )
+                            if (ok) setProofOpenId('')
+                          }}
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setProofOpenId(report.dbId)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
+                        >
+                          <Camera size={14} />
+                          Submit Resolution Proof
+                        </button>
+                      )
                     ) : (
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() =>
-                          onUpdateReport(report, 'In Progress')
-                        }
+                        onClick={() => onUpdateReport(report, 'In Progress')}
                         className="rounded-lg bg-brand px-4 py-2 text-xs font-extrabold text-white hover:bg-blue-700 disabled:opacity-50"
                       >
                         {busy
@@ -523,6 +793,7 @@ function OfficialContent({
               <ReportCard
                 key={report.dbId || report.id}
                 report={report}
+                showPriority
               />
             ))
           ) : (
@@ -536,17 +807,14 @@ function OfficialContent({
     )
   }
 
-  // Interactive complaint map.
   if (tab === 'map') {
     return (
       <section>
-        <h1 className="text-2xl font-black sm:text-3xl">
-          Map View
-        </h1>
+        <h1 className="text-2xl font-black sm:text-3xl">Map View</h1>
 
         <p className="mt-2 text-slate-500">
-          View the GPS locations of reported civic issues.
-          Click a coloured marker to see complaint details.
+          View the GPS locations of reported civic issues. Click a coloured
+          marker to see complaint details.
         </p>
 
         <div className="mt-7 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -580,9 +848,7 @@ function OfficialContent({
           Department workspace
         </p>
 
-        <h1 className="mt-3 text-3xl font-black">
-          Good day, {user.name}
-        </h1>
+        <h1 className="mt-3 text-3xl font-black">Good day, {user.name}</h1>
 
         <p className="mt-3 max-w-2xl leading-7 text-slate-300">
           Managing complaints for{' '}
@@ -599,18 +865,18 @@ function OfficialContent({
 
         <StatCard
           label="Awaiting action"
-          value={deptReports.filter(
-            report => report.status === 'Reported'
-          ).length}
+          value={
+            deptReports.filter(report => report.status === 'Reported').length
+          }
           icon={Clock3}
           tint="bg-amber-50 text-amber-700"
         />
 
         <StatCard
           label="In progress"
-          value={deptReports.filter(
-            report => report.status === 'In Progress'
-          ).length}
+          value={
+            deptReports.filter(report => report.status === 'In Progress').length
+          }
           icon={Building2}
         />
 
@@ -624,7 +890,7 @@ function OfficialContent({
 
       <div className="mt-9">
         <div className="flex items-center justify-between gap-4">
-          <h2 className="text-lg font-black">Latest complaints</h2>
+          <h2 className="text-lg font-black">Top priority complaints</h2>
 
           <button
             type="button"
@@ -641,6 +907,7 @@ function OfficialContent({
               <ReportCard
                 key={report.dbId || report.id}
                 report={report}
+                showPriority
               />
             ))
           ) : (
@@ -655,13 +922,10 @@ function OfficialContent({
   )
 }
 
-// User profile.
 function ProfilePanel({ user }) {
   return (
     <section className="max-w-2xl">
-      <h1 className="text-2xl font-black sm:text-3xl">
-        Profile
-      </h1>
+      <h1 className="text-2xl font-black sm:text-3xl">Profile</h1>
 
       <p className="mt-2 text-slate-500">
         Your authenticated ClickaFix account details.
@@ -703,9 +967,7 @@ function ProfilePanel({ user }) {
               <dt className="text-xs font-bold uppercase tracking-wider text-slate-400">
                 Department
               </dt>
-              <dd className="mt-1 font-extrabold">
-                {user.department}
-              </dd>
+              <dd className="mt-1 font-extrabold">{user.department}</dd>
             </div>
           )}
         </dl>
@@ -714,7 +976,6 @@ function ProfilePanel({ user }) {
   )
 }
 
-// Main Dashboard.
 function Dashboard({ user, onLogout }) {
   const isCitizen = user.role === 'citizen'
   const tabs = isCitizen ? citizenTabs : officialTabs
@@ -729,8 +990,8 @@ function Dashboard({ user, onLogout }) {
   const [reportError, setReportError] = useState('')
   const [actionError, setActionError] = useState('')
   const [updatingId, setUpdatingId] = useState('')
+  const [upvotingId, setUpvotingId] = useState('')
 
-  // Load complaints from Supabase.
   const loadComplaints = useCallback(async () => {
     setLoadingReports(true)
     setReportError('')
@@ -745,10 +1006,7 @@ function Dashboard({ user, onLogout }) {
         setOwnReports(mine)
         setAllReports(community)
       } else {
-        const assigned = await listDepartmentComplaints(
-          user.department
-        )
-
+        const assigned = await listDepartmentComplaints(user.department)
         setDeptReports(assigned)
       }
     } catch (error) {
@@ -768,7 +1026,41 @@ function Dashboard({ user, onLogout }) {
     loadComplaints()
   }, [loadComplaints])
 
-  // Update complaint status in Supabase.
+  const handleToggleUpvote = async report => {
+    const reportId = report.dbId
+    if (!reportId) return
+
+    setUpvotingId(reportId)
+    setActionError('')
+
+    try {
+      const res = await upvoteComplaint(reportId)
+
+      const applyVoteUpdate = item => {
+        if (item.dbId !== reportId) return item
+        const existingIds = item.upvotedByUserIds || []
+        const nextIds = res.upvoted
+          ? Array.from(new Set([...existingIds, user.id]))
+          : existingIds.filter(id => id !== user.id)
+
+        return {
+          ...item,
+          upvotesCount: res.upvotesCount,
+          upvotedByUserIds: nextIds,
+        }
+      }
+
+      setAllReports(current => current.map(applyVoteUpdate))
+      setOwnReports(current => current.map(applyVoteUpdate))
+    } catch (error) {
+      setActionError(
+        error instanceof Error ? error.message : 'Could not update vote.'
+      )
+    } finally {
+      setUpvotingId('')
+    }
+  }
+
   const updateReport = async (report, nextStatus) => {
     const reportId = report.dbId
 
@@ -791,9 +1083,7 @@ function Dashboard({ user, onLogout }) {
       })
 
       setDeptReports(current =>
-        current.map(item =>
-          item.dbId === updated.dbId ? updated : item
-        )
+        current.map(item => (item.dbId === updated.dbId ? updated : item))
       )
     } catch (error) {
       console.error('Complaint status update failed:', error)
@@ -808,20 +1098,69 @@ function Dashboard({ user, onLogout }) {
     }
   }
 
-  // Add newly submitted complaint to the citizen's dashboard.
+  const resolveWithProof = async (
+    report,
+    {
+      proofFile,
+      remarks,
+      verifiedLatitude,
+      verifiedLongitude,
+      distanceMeters,
+      locationVerified,
+    }
+  ) => {
+    const reportId = report.dbId
+    if (!reportId) return false
+
+    setUpdatingId(reportId)
+    setActionError('')
+
+    try {
+      const { publicUrl } = await uploadIssuePhoto(
+        proofFile,
+        user.id,
+        'resolutions'
+      )
+
+      const updated = await updateComplaintStatus({
+        dbId: reportId,
+        officialId: user.id,
+        oldStatus: report.status,
+        newStatus: 'Resolved',
+        remarks,
+        resolutionImageUrl: publicUrl,
+        verifiedLatitude,
+        verifiedLongitude,
+        distanceMeters,
+        locationVerified,
+      })
+
+      setDeptReports(current =>
+        current.map(item => (item.dbId === updated.dbId ? updated : item))
+      )
+      return true
+    } catch (error) {
+      console.error('Resolution proof submission failed:', error)
+      setActionError(
+        error instanceof Error
+          ? `Could not resolve complaint: ${error.message}`
+          : 'Could not resolve complaint.'
+      )
+      return false
+    } finally {
+      setUpdatingId('')
+    }
+  }
+
   const onReportSubmitted = savedComplaint => {
     setOwnReports(current => [
       savedComplaint,
-      ...current.filter(
-        item => item.dbId !== savedComplaint.dbId
-      ),
+      ...current.filter(item => item.dbId !== savedComplaint.dbId),
     ])
 
     setAllReports(current => [
       savedComplaint,
-      ...current.filter(
-        item => item.dbId !== savedComplaint.dbId
-      ),
+      ...current.filter(item => item.dbId !== savedComplaint.dbId),
     ])
 
     setActiveTab('reports')
@@ -850,10 +1189,7 @@ function Dashboard({ user, onLogout }) {
 
           <div className="flex items-center gap-3">
             <span className="hidden items-center gap-2 rounded-full bg-slate-50 px-3 py-2 text-xs font-bold text-slate-600 sm:inline-flex">
-              <ShieldCheck
-                size={15}
-                className="text-emerald-600"
-              />
+              <ShieldCheck size={15} className="text-emerald-600" />
               {isCitizen ? 'Citizen' : 'Department official'}
             </span>
 
@@ -885,9 +1221,7 @@ function Dashboard({ user, onLogout }) {
                 key={id}
                 type="button"
                 onClick={() => setActiveTab(id)}
-                aria-current={
-                  activeTab === id ? 'page' : undefined
-                }
+                aria-current={activeTab === id ? 'page' : undefined}
                 className={`inline-flex items-center gap-2 rounded-xl px-4 py-3 text-sm font-bold transition ${
                   activeTab === id
                     ? 'bg-blue-50 text-brand'
@@ -936,6 +1270,8 @@ function Dashboard({ user, onLogout }) {
             user={user}
             ownReports={ownReports}
             allReports={allReports}
+            upvotingId={upvotingId}
+            onToggleUpvote={handleToggleUpvote}
             onOpenTab={setActiveTab}
             onReportSubmitted={onReportSubmitted}
           />
@@ -946,6 +1282,7 @@ function Dashboard({ user, onLogout }) {
             deptReports={deptReports}
             updatingId={updatingId}
             onUpdateReport={updateReport}
+            onResolveWithProof={resolveWithProof}
             onOpenTab={setActiveTab}
           />
         )}
@@ -958,4 +1295,4 @@ function Dashboard({ user, onLogout }) {
   )
 }
 
-export default Dashboard;
+export default Dashboard
