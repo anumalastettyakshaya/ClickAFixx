@@ -31,18 +31,27 @@ const CIVIC_CONFIDENCE_THRESHOLD = 0.5
 
 function isUnrelatedCivicPhoto(result) {
   if (!result || typeof result !== 'object') return false
+
   if (result.is_civic_issue === false || result.valid_civic_issue === false) {
     return true
   }
-  const confidence =
-    typeof result.confidence === 'number' ? result.confidence : null
+
+  const normalizedCategory = String(result.category || '').trim().toLowerCase()
   if (
-    confidence !== null &&
-    confidence < CIVIC_CONFIDENCE_THRESHOLD &&
-    !result.category
+    !normalizedCategory ||
+    normalizedCategory === 'other' ||
+    normalizedCategory === 'none' ||
+    normalizedCategory === 'invalid'
   ) {
     return true
   }
+
+  const confidence =
+    typeof result.confidence === 'number' ? result.confidence : null
+  if (confidence !== null && confidence < CIVIC_CONFIDENCE_THRESHOLD) {
+    return true
+  }
+
   return false
 }
 
@@ -190,22 +199,17 @@ function IssueReportForm({ user, onSubmitted }) {
       })
 
       if (isUnrelatedCivicPhoto(result)) {
-        setPhotoBlockedAsUnrelated(true)
-        setCategory('')
-        setDepartment('')
-        setAiStatus({
-          type: 'warning',
-          message:
-            result.reason ||
-            'This image does not look like a civic issue (such as a pothole, garbage, streetlight, or drainage problem). Please upload a valid civic issue photo.',
-        })
-        setErrors(previous => ({
-          ...previous,
-          photo:
-            'Unrelated photo detected. Upload a photo of a real civic issue to route a complaint.',
-        }))
-        return
-      }
+  setPhotoBlockedAsUnrelated(true)
+  setCategory('')
+  setDepartment('')
+  setAiStatus('')
+  setErrors((prev) => ({
+    ...prev,
+    photo:
+      'Please upload a valid civic issue photo (such as a pothole, garbage, streetlight, or drainage problem). Non-civic photos cannot be routed to a department.',
+  }))
+  return
+}
 
       const resolvedCategory = ALLOWED_CATEGORIES.includes(result.category)
         ? result.category
