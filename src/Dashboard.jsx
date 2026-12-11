@@ -127,25 +127,10 @@ function StatusBadge({ status = "Reported" }) {
 }
 
 function PriorityBadge({ upvotesCount = 1 }) {
-  if (upvotesCount >= 3) {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-3 py-1 text-xs font-bold text-rose-800">
-        Critical Priority · {upvotesCount} citizens affected
-      </span>
-    );
-  }
-
-  if (upvotesCount > 1) {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800">
-        High Priority · {upvotesCount} citizens affected
-      </span>
-    );
-  }
-
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">
-      1 citizen reported
+    <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">
+      <ThumbsUp size={12} className="text-teal" />
+      {upvotesCount} {upvotesCount === 1 ? "upvote" : "upvotes"}
     </span>
   );
 }
@@ -161,29 +146,33 @@ function ReportCard({ report, action, showPriority = false }) {
     <article className="overflow-hidden rounded-xl border border-slate-300 border-l-4 border-l-teal bg-white shadow-sm">
       <div className="flex flex-col gap-4 p-4 sm:flex-row sm:p-5">
         {image && (
-          <div className="flex shrink-0 flex-col gap-2 sm:w-36">
+          <div
+            className={`shrink-0 ${
+              latestResolution ? "grid grid-cols-2 gap-3 sm:w-72" : "sm:w-36"
+            }`}
+          >
             <div>
               {latestResolution && (
-                <span className="mb-1 block text-[10px] font-bold text-slate-500">
+                <p className="mb-1 text-[11px] font-bold text-slate-600">
                   Before (Reported)
-                </span>
+                </p>
               )}
               <img
                 src={image}
                 alt={`Photo for complaint ${report.id || report.dbId}`}
-                className="h-28 w-full rounded-xl bg-slate-100 object-cover"
+                className="h-32 w-full rounded-xl border border-slate-200 bg-slate-100 object-cover"
               />
             </div>
 
             {latestResolution && (
               <div>
-                <span className="mb-1 block text-[10px] font-bold text-emerald-700">
+                <p className="mb-1 text-[11px] font-bold text-emerald-700">
                   After (Resolved)
-                </span>
+                </p>
                 <img
                   src={latestResolution.imageUrl}
                   alt={`Resolution proof for ${report.id || report.dbId}`}
-                  className="h-28 w-full rounded-xl border border-emerald-200 bg-emerald-50 object-cover"
+                  className="h-32 w-full rounded-xl border border-emerald-200 bg-emerald-50 object-cover"
                 />
               </div>
             )}
@@ -280,16 +269,16 @@ function StatCard({
 
 function WorkspaceBanner({ eyebrow, title, text, action }) {
   return (
-    <div className="relative overflow-hidden rounded-xl border border-navy bg-navy text-white shadow-sm">
+    <div className="relative min-h-[260px] overflow-hidden rounded-xl border border-navy bg-navy text-white shadow-sm sm:min-h-[300px]">
       <img
-        src="/portal/hc-bg.png"
+        src="/portal/govt-banner.png"
         alt=""
         aria-hidden="true"
-        className="absolute inset-0 h-full w-full object-cover opacity-35"
+        className="absolute inset-0 h-full w-full object-cover object-[50%_20%] opacity-100"
       />
-      <div className="absolute inset-0 bg-gradient-to-r from-navy via-navy/90 to-navy/40" />
+      <div className="absolute inset-0 bg-gradient-to-r from-navy/90 via-navy/60 to-navy/20" />
 
-      <div className="relative flex flex-col justify-between gap-5 p-6 sm:p-9 lg:flex-row lg:items-center">
+      <div className="relative flex min-h-[260px] flex-col justify-between gap-5 p-6 sm:min-h-[300px] sm:p-10 lg:flex-row lg:items-center">
         <div>
           <p className="inline-block rounded-md border border-mint px-2.5 py-1 text-xs font-bold text-lime">
             {eyebrow}
@@ -297,7 +286,7 @@ function WorkspaceBanner({ eyebrow, title, text, action }) {
 
           <h1 className="mt-3 text-3xl font-bold">{title}</h1>
 
-          <p className="mt-3 max-w-xl leading-7 text-white/85">{text}</p>
+          <p className="mt-3 max-w-xl leading-7 text-white/95">{text}</p>
         </div>
 
         {action}
@@ -540,7 +529,7 @@ function ResolutionProofPanel({ report, busy, onSubmitProof, onCancel }) {
             reportCoords.latitude,
             reportCoords.longitude,
           );
-          const withinRadius = distance <= 150;
+          const withinRadius = distance <= 250;
 
           setGpsCheck({
             latitude: currentLat,
@@ -552,7 +541,7 @@ function ResolutionProofPanel({ report, busy, onSubmitProof, onCancel }) {
 
           if (!withinRadius) {
             setLocalError(
-              `You are ${distance} meters away from the reported site. Move within 150 meters to resolve.`,
+              `You are ${distance} meters away from the reported site. Move within 250 meters to resolve.`,
             );
           }
         } else {
@@ -856,7 +845,7 @@ function OfficialContent({
     <section>
       <WorkspaceBanner
         eyebrow="Department workspace"
-        title={`Good day, ${user.name}`}
+        title={`Welcome, ${user.name}`}
         text={
           <>
             Managing complaints for{" "}

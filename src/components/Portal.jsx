@@ -85,14 +85,6 @@ export function Brand() {
   );
 }
 
-const links = [
-  ["rti", "Manual on Right to Information Act", "https://rti.gov.in"],
-  [null, "Telangana Tourism", "https://tourism.telangana.gov.in"],
-  ["datagov", "Data Portal India", "https://data.gov.in"],
-  ["goir", "Government Order Issue Register", "https://goir.telangana.gov.in"],
-  ["indiacode", "India Code", "https://www.indiacode.nic.in"],
-  [null, "DigiLocker", "https://www.digilocker.gov.in"],
-];
 const directory = [
   ["State Web Directory", "https://www.telangana.gov.in"],
   ["District Web Directory", "https://igod.gov.in"],
@@ -124,6 +116,7 @@ function Column({ title, children }) {
     </div>
   );
 }
+
 const out = {
   target: "_blank",
   rel: "noreferrer",
@@ -132,83 +125,58 @@ const out = {
 
 export function PortalFooter() {
   return (
-    <footer id="contacts">
-      <div className="border-t border-slate-200 bg-white">
-        <ul className="mx-auto grid max-w-7xl grid-cols-2 gap-4 px-4 py-6 sm:grid-cols-3 lg:grid-cols-6 lg:px-8">
-          {links.map(([img, label, href]) => (
-            <li key={label}>
-              <a
-                href={href}
-                target="_blank"
-                rel="noreferrer"
-                className="grid h-20 place-items-center rounded-xl border border-slate-300 bg-white p-2 text-center font-bold text-navy hover:border-brand hover:bg-sand"
-              >
-                {img ? (
-                  <img
-                    src={`/portal/${img}.png`}
-                    alt={label}
-                    className="max-h-full max-w-full object-contain"
-                  />
-                ) : (
-                  label
-                )}
-              </a>
-            </li>
-          ))}
-        </ul>
-      </div>
+    <footer className="mt-14 border-t border-slate-200 bg-white">
       <div className="bg-navy text-white">
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-10 sm:grid-cols-2 lg:grid-cols-4 lg:px-8">
           <Column title="Directory Links">
-            {directory.map(([l, h]) => (
-              <li key={l}>
-                <a href={h} {...out}>
-                  {l}
+            {directory.map(([label, url]) => (
+              <li key={label}>
+                <a href={url} {...out}>
+                  {label}
                 </a>
               </li>
             ))}
           </Column>
-          <Column title="Media">
-            {media.map((l) => (
-              <li key={l}>
-                <a href="https://www.telangana.gov.in" {...out}>
-                  {l}
+
+          <Column title="Media Corner">
+            {media.map((item) => (
+              <li key={item}>
+                <a href="#main" className="hover:underline">
+                  {item}
                 </a>
               </li>
             ))}
           </Column>
+
           <Column title="Emergency Contacts">
-            {emergency.map(([l, n]) => (
-              <li key={l}>
-                {l} :{" "}
-                <a href={`tel:${n}`} className="hover:underline">
-                  {n}
-                </a>
+            {emergency.map(([service, num]) => (
+              <li key={service}>
+                {service} : {num}
               </li>
             ))}
           </Column>
+
           <div>
-            <h2 className="mb-3 text-lg font-bold">Social Media</h2>
-            <div className="flex gap-2">
-              {social.map(([l, Icon, h]) => (
+            <h2 className="mb-3 text-lg font-bold">Connect With Us</h2>
+            <div className="flex flex-wrap gap-2.5">
+              {social.map(([name, Icon, url]) => (
                 <a
-                  key={l}
-                  href={h}
-                  target="_blank"
-                  rel="noreferrer"
-                  aria-label={l}
-                  className="grid h-9 w-9 place-items-center rounded-full border border-white/30 bg-white/10 hover:bg-white/25"
+                  key={name}
+                  href={url}
+                  aria-label={name}
+                  {...out}
+                  className="grid h-9 w-9 place-items-center rounded-full border border-white/25 bg-white/10 text-white transition hover:bg-mint hover:text-navy"
                 >
-                  <Icon size={17} />
+                  <Icon size={16} />
                 </a>
               ))}
             </div>
           </div>
         </div>
-        <p className="border-t border-white/20 px-4 py-4 text-center text-xs text-white/80">
-          © 2026 ClickAFix. An independent civic reporting project, not an
-          official website of the Government of Telangana.
-        </p>
+
+        <div className="border-t border-white/15 px-4 py-4 text-center text-xs text-slate-200">
+          &copy; 2026 ClickAFix &middot; Civic Grievance Portal, Telangana
+        </div>
       </div>
     </footer>
   );

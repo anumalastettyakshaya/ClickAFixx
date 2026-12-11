@@ -1,4 +1,3 @@
-
 import { useState } from "react";
 
 function LocationPicker({ onLocationChange, initialLocation = null }) {
@@ -139,45 +138,53 @@ function LocationPicker({ onLocationChange, initialLocation = null }) {
     <div style={styles.container}>
       <h3>Select Complaint Location</h3>
 
-      <button
-        type="button"
-        onClick={detectLocation}
-        disabled={loading}
-        style={styles.button}
-      >
-        {loading ? "Detecting Location..." : "Use Current GPS Location"}
-      </button>
+      <div style={styles.buttonRow}>
+        <button
+          type="button"
+          onClick={detectLocation}
+          disabled={loading}
+          style={styles.button}
+        >
+          {loading ? "Detecting Location..." : "Use Current GPS Location"}
+        </button>
+
+        <button
+          type="button"
+          onClick={handleManualLocation}
+          disabled={loading}
+          style={styles.button}
+        >
+          Get Full Address
+        </button>
+      </div>
 
       <p>Or enter coordinates manually:</p>
 
-      <label>Latitude</label>
-      <input
-        type="number"
-        step="any"
-        value={latitude}
-        onChange={(e) => setLatitude(e.target.value)}
-        placeholder="Enter latitude"
-        style={styles.input}
-      />
+      <div style={styles.coordGrid}>
+        <div>
+          <label>Latitude</label>
+          <input
+            type="number"
+            step="any"
+            value={latitude}
+            onChange={(e) => setLatitude(e.target.value)}
+            placeholder="Enter latitude"
+            style={styles.input}
+          />
+        </div>
 
-      <label>Longitude</label>
-      <input
-        type="number"
-        step="any"
-        value={longitude}
-        onChange={(e) => setLongitude(e.target.value)}
-        placeholder="Enter longitude"
-        style={styles.input}
-      />
-
-      <button
-        type="button"
-        onClick={handleManualLocation}
-        disabled={loading}
-        style={styles.button}
-      >
-        Get Full Address
-      </button>
+        <div>
+          <label>Longitude</label>
+          <input
+            type="number"
+            step="any"
+            value={longitude}
+            onChange={(e) => setLongitude(e.target.value)}
+            placeholder="Enter longitude"
+            style={styles.input}
+          />
+        </div>
+      </div>
 
       {loading && <p>Finding your address...</p>}
 
@@ -223,20 +230,31 @@ const styles = {
     borderRadius: "10px",
     margin: "15px 0",
   },
+  buttonRow: {
+    display: "flex",
+    flexWrap: "wrap",
+    gap: "10px",
+    margin: "10px 0 14px",
+  },
   button: {
     padding: "10px 15px",
-    margin: "10px 5px",
     backgroundColor: "#2563eb",
     color: "white",
     border: "none",
     borderRadius: "5px",
     cursor: "pointer",
   },
+  coordGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+    gap: "14px",
+    marginTop: "8px",
+  },
   input: {
     display: "block",
     width: "100%",
     padding: "10px",
-    margin: "8px 0 15px",
+    margin: "6px 0 10px",
     border: "1px solid #ccc",
     borderRadius: "5px",
     boxSizing: "border-box",
