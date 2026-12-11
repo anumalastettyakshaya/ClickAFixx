@@ -971,14 +971,6 @@ function IssueReportForm({ user, onSubmitted }) {
               </p>
             )}
 
-            <SectionHeading number="5" title="Declaration" />
-
-            <p className="mt-4 text-xs leading-5 text-slate-600">
-              I confirm that the information given in this form is true to the
-              best of my knowledge. The complaint will be forwarded to the
-              department concerned for action.
-            </p>
-
             <button
               type="submit"
               disabled={submitting || classifying}
